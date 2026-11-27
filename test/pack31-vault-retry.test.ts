@@ -13,7 +13,7 @@ function load(file: string, expression: string, context: Record<string, any>) {
 }
 function context() {
   const state: Record<string, any> = {
-    tabLocation: () => ({ tab: { folder: "fake" } }),
+    tabLocation: () => ({ tab: { folder: "fake" } }), onSave() {}, saveReceipts: new Map(),
     broadcast() {}, stateMessage: () => ({}), stopLeaderSession() {},
     chatStore: { setAsideIfUnreadable() {}, snapshot: () => ({}), clear: () => ({}), restore: () => ({}), forget() {} },
     CLEAR_UNDO_MS: 1000, setTimeout: () => 1, clearTimeout() {},
@@ -41,6 +41,8 @@ test("Clear and Undo prune a tab's retry and vault warning without affecting ano
 });
 test("tab removal prunes retry and warning after the workspace write succeeds", () => {
   const state = context();
+  const cleanups: string[][] = [];
+  Object.assign(state, { dataRoot: "fake-data", queueTabScratchCleanup: (root: string, tabId: string) => cleanups.push([root, tabId]) });
   state.workspaces = { projects: [{ tabs: [{ id: "one" }, { id: "two" }] }] };
   state.launchSafety = { notices: [] };
   state.selectedTabId = "two";
@@ -51,4 +53,5 @@ test("tab removal prunes retry and warning after the workspace write succeeds", 
   assert.equal(state.vaultSaveRetries.has("one"), false);
   assert.equal(state.vaultCopyAttention.has("one"), false);
   assert.equal(state.vaultSaveRetries.has("two"), true);
+  assert.deepEqual(cleanups, [["fake-data", "one"]], "only the removed tab queues scratch cleanup");
 });

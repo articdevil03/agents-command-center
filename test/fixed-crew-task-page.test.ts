@@ -1,3 +1,5 @@
+import "./pack-b-isolation.ts";
+import { openFixFindings } from "../server/fixed-crew/task-gates.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, J, withPage, skipped, click, deliver, deliverState, press, delay, taskFixture, type Page } from "./pack18-editor-harness.ts";
@@ -9,6 +11,7 @@ import { editorTestMs, J, withPage, skipped, click, deliver, deliverState, press
 
 const HOSTILE = `</script></section><img src=x onerror="window.__pwned=1"> &lt;b&gt;bold&lt;/b&gt; & "quoted" 'single'`;
 const SAME_MODEL = "The same model will build and review. A second AI provider can make reviews stronger.";
+const OFFER = { tabId: "example-development", commit: true, push: false, branch: "main", defaults: ["commit"], digest: "a".repeat(64), unavailable: "No remote is set up" };
 const AUTHORITY = ["approveFixedPlan", "approveFixedRough", "requestFixedTaskAction", "approveLook", "advanceStep", "reviewClean", "reviewFindings", "finishFix"];
 const count = (ev: Page["ev"]): Promise<number> => ev("window.__sent.length");
 async function sentSince(ev: Page["ev"], from: number, types: string[]): Promise<any[]> {
@@ -37,7 +40,7 @@ async function serve(ev: Page["ev"], waitFor: Page["waitFor"], state: any, task:
   const from = await count(ev);
   await deliverState(ev, state, withTask(task, extra));
   const request = await asked(ev, waitFor, from);
-  await deliver(ev, { type: "fixedTask", requestId: request.requestId, tabId: request.tabId, task });
+  await deliver(ev, { type: "fixedTask", requestId: request.requestId, tabId: request.tabId, shippingOffer: { ...OFFER, tabId: task.tabId }, task: { ...task, openFixIds: openFixFindings(task).map((f) => f.id) } });
 }
 const panel = (ev: Page["ev"]): Promise<any> => ev(`(()=>{const v=document.querySelector("#fixedView"),q=(s)=>v.querySelector(s);return {hidden:v.hidden,
   line:q("[data-fct-line]")?.textContent??null,reason:q("[data-fct-reason]")?.textContent??null,cards:[...v.querySelectorAll("[data-fct-card]")].map((c)=>c.dataset.fctCard),
@@ -69,7 +72,7 @@ test("FCTUI decision: collapsed and expanded details, late, cross-tab and other-
     assert.match(shown.text, /Reading the task/);
     await deliver(ev, { type: "fixedTask", requestId: second.requestId, tabId: fixed.id, task: v2 });
     shown = await panel(ev);
-    assert.deepEqual([shown.line, shown.reason, shown.expanded, shown.cards], ["Standard risk · One review · No final review", "Reason: Newer record's reason", "false", ["plan-approved"]]);
+    assert.deepEqual([shown.line, shown.reason, shown.expanded, shown.cards], ["Standard risk · One review · Final review", "Reason: Newer record's reason", "false", ["plan-approved"]]);
     // Keyboard: Enter opens the decision, the details are the server's text written literally, Space closes it, focus stays.
     assert.equal(await ev(`(()=>{const b=document.querySelector("#fixedView [data-fct-toggle]");b?.focus();return document.activeElement===b})()`), true, "the decision toggle was FOUND and focused");
     await press(page, "Enter");
@@ -109,7 +112,7 @@ test("FCTUI plan approval: exact identity, no optimistic approval, disabled list
     let shown = await panel(ev);
     assert.deepEqual(shown.cards, ["plan"]);
     assert.match(shown.text, /Plan ready for your approval[\s\S]*Add the task panel above the chat[\s\S]*panel · Task panel[\s\S]*styles · Panel styles/);
-    assert.deepEqual(await approveState(ev, "plan"), { found: true, disabled: false, label: "Approve this plan", status: "" });
+    assert.deepEqual(await approveState(ev, "plan"), { found: true, disabled: false, label: "Approve plan and commit", status: "" });
     // A newer record is announced and not read yet: the control is disabled, and a forced click sends nothing.
     const newer = { ...structuredClone(planned), recordRevision: planned.recordRevision + 1 };
     let from = await count(ev);
@@ -120,12 +123,12 @@ test("FCTUI plan approval: exact identity, no optimistic approval, disabled list
     assert.equal(await forceClick(ev, "#fixedView [data-fct-approve=plan]"), true, "the approve control was FOUND");
     await delay(150);
     assert.deepEqual(await sentSince(ev, from, AUTHORITY), [], "zero authority messages from a stale record");
-    await deliver(ev, { type: "fixedTask", requestId: request.requestId, tabId: fixed.id, task: newer });
+    await deliver(ev, { type: "fixedTask", requestId: request.requestId, tabId: fixed.id, task: newer, shippingOffer: OFFER });
     // One click: exactly one approval, naming the task, plan and record the server sent; the page shows it as waiting, never approved.
     from = await count(ev);
     await click(ev, "#fixedView [data-fct-approve=plan]");
     const sent = await sentOnce(ev, from, "Approve this plan");
-    assert.deepEqual(bare(sent), { type: "approveFixedPlan", tabId: fixed.id, taskId: "task-one", planVersion: 1, recordRevision: newer.recordRevision });
+    assert.deepEqual(bare(sent), { type: "approveFixedPlan", tabId: fixed.id, taskId: "task-one", planVersion: 1, recordRevision: newer.recordRevision, shipping: ["commit"], offerDigest: OFFER.digest });
     assert.match(sent.requestId, /^[0-9a-f]{32}$/);
     assert.deepEqual(await approveState(ev, "plan"), { found: true, disabled: true, label: "Approving…", status: "Sending…" });
     from = await count(ev);
@@ -138,7 +141,7 @@ test("FCTUI plan approval: exact identity, no optimistic approval, disabled list
     assert.equal((await approveState(ev, "plan")).label, "Approving…");
     // A refusal leaves the plan waiting for the owner, with the server's reason.
     await deliver(ev, { type: "error", message: "Stale task revision", action: "approveFixedPlan", tabId: fixed.id, requestId: sent.requestId });
-    assert.deepEqual(await approveState(ev, "plan"), { found: true, disabled: false, label: "Approve this plan", status: "Not approved: Stale task revision" });
+    assert.deepEqual(await approveState(ev, "plan"), { found: true, disabled: false, label: "Approve plan and commit", status: "Not approved: Stale task revision" });
     assert.deepEqual((await panel(ev)).cards, ["plan"]);
     // The server records it: still no approved card until the server's new record arrives.
     from = await count(ev);
@@ -147,7 +150,7 @@ test("FCTUI plan approval: exact identity, no optimistic approval, disabled list
     await deliver(ev, { type: "fixedTaskResult", requestId: again.requestId, tabId: fixed.id, taskId: "task-one", recordRevision: newer.recordRevision + 1, executionId: null, executionAvailable: true });
     shown = await panel(ev);
     assert.deepEqual(shown.cards, ["plan"], "no optimistic approval");
-    assert.deepEqual(await approveState(ev, "plan"), { found: true, disabled: true, label: "Approve this plan", status: "The server recorded your answer. Reading the updated task…" });
+    assert.deepEqual(await approveState(ev, "plan"), { found: true, disabled: true, label: "Approve plan and commit", status: "The server recorded your answer. Reading the updated task…" });
     from = await count(ev);
     await forceClick(ev, "#fixedView [data-fct-approve=plan]");
     await deliver(ev, { type: "fixedTaskResult", requestId: sent.requestId, tabId: fixed.id, taskId: "task-one", recordRevision: 99, executionId: null, executionAvailable: true });
@@ -227,7 +230,7 @@ test("FCTUI states: stale review, unresolved fixes, interrupted, blocked, needed
     const at = (task: any, recordRevision: number) => Object.assign(task, { recordRevision });
     await serve(ev, waitFor, discovered, at(taskFixture(work, fixed.id, "fixOpen", { finding: HOSTILE }), 8));
     shown = await panel(ev);
-    assert.deepEqual([shown.cards, shown.line], [["fixes"], "Standard risk · 1 fix open · another review follows · No final review"], "never says one review is enough while a fix is open");
+    assert.deepEqual([shown.cards, shown.line], [["fixes"], "Standard risk · 1 fix open · another review follows · Final review"], "never says one review is enough while a fix is open");
     await click(ev, "#fixedView [data-fct-open]");
     const findings = await ev(`[...document.querySelectorAll("#fixedView [data-fct-finding]")].map((f)=>[f.dataset.fctFinding,f.querySelector(".fct-badge").textContent,f.querySelector(".fct-ftext").textContent,f.querySelector(".fct-why")?.textContent??"",f.querySelector(".fct-chips")?.textContent??""])`);
     console.log(`FCTUI findings: ${JSON.stringify(findings)}`);

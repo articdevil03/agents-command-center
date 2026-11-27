@@ -1,7 +1,8 @@
 // A fake `opencode serve`: basic-auth HTTP + SSE. The prompt text is a JSON array of steps (see runTurn); plain text gets a reply.
 // Every request is appended to FAKE_LEADER_LOG. On POST /mcp it connects to the given bridge URL the way OpenCode does.
 import { createServer } from "node:http";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { fixtureOwnerText } from "./crew-only-fixture.ts";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
 const password = process.env.OPENCODE_SERVER_PASSWORD;
 const log = (entry) => { if (process.env.FAKE_LEADER_LOG) appendFileSync(process.env.FAKE_LEADER_LOG, JSON.stringify({ cli: "opencode", ...entry }) + "\n"); };
@@ -12,6 +13,7 @@ const emit = (type, properties) => { for (const res of streams) res.write(`data:
 const waiting = new Map();
 // The session rules OpenCode was given (a PATCH appends); the last matching rule wins, no match asks. Used by the read step.
 let rules = [];
+let patchFailedOnce = false;
 const ruleAction = (permission, target) => {
   const match = (pattern, text) => new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(text);
   return rules.filter((r) => match(r.permission, permission) && match(r.pattern, target)).at(-1)?.action ?? "ask";
@@ -51,9 +53,12 @@ const server = createServer(async (req, res) => {
   }
   if (/^\/session\/[^/]+$/.test(url.pathname) && req.method === "PATCH") {
     // Dies mid-request without answering it: the event stream ends first (the leader sees the death), the process goes later.
-    if (process.env.FAKE_OPENCODE_PATCH_EXITS === "1") { for (const res of streams) res.end(); await sleep(300); process.exit(1); }
+    // A4b refreshes policy before prompts too. Fail the requested Plan mode change only.
+    if (process.env.FAKE_OPENCODE_PATCH_EXITS === "1" && body?.permission?.some((rule) => rule.permission === "edit" && rule.action === "deny")) { for (const res of streams) res.end(); await sleep(300); process.exit(1); }
     if (process.env.FAKE_OPENCODE_PATCH_DELAY_MS) await sleep(Number(process.env.FAKE_OPENCODE_PATCH_DELAY_MS));
-    if (process.env.FAKE_OPENCODE_PATCH_FAILS === "1") { log({ patchFailed: true }); return json(res, 500, { message: "patch refused by fake" }); }
+    if (process.env.FAKE_OPENCODE_PATCH_FAILS === "1" || (process.env.FAKE_OPENCODE_PATCH_FAIL_ONCE === "1" && !patchFailedOnce)) {
+      patchFailedOnce = true; log({ patchFailed: true }); return json(res, 500, { message: "patch refused by fake" });
+    }
     rules = rules.concat(body?.permission ?? []);
     log({ patchApplied: true });
     return json(res, 200, { id: "ses_fake1" });
@@ -123,7 +128,7 @@ else server.listen(port, "127.0.0.1", () => process.stdout.write(`opencode serve
 
 async function runTurn(prompt) {
   // The first message after a server start carries the handover preamble; the steps are the part after it (same as the Codex fake).
-  const text = prompt.parts[0].text.split("Current message:\n").pop();
+  const text = fixtureOwnerText(prompt.parts[0].text);
   let steps; try { steps = JSON.parse(text); } catch { steps = [{ say: `opencode says hi to: ${text.slice(0, 40)}` }]; }
   const sessionID = "ses_fake1";
   const userId = `msg_u${++nextMessage}`, assistantId = `msg_a${nextMessage}`;
@@ -138,7 +143,8 @@ async function runTurn(prompt) {
   // Prompts that arrived during this run are answered inside it (plain text gets an echo, a JSON list of steps is played).
   const foldMid = async () => {
     while (run.mid.length && !run.finished) {
-      const steered = run.mid.shift().parts[0].text;
+      // A4b adds the current app policy before a raw steer. Parse the owner's steps after it.
+      const steered = fixtureOwnerText(run.mid.shift().parts[0].text);
       let nested; try { nested = JSON.parse(steered.split("Current message:\n").pop()); } catch { nested = null; }
       // As the real one does (probed 2026-10-16): the answer to the steer is a NEW assistant message.
       const answerId = `msg_sa${++steerMessages}`;
@@ -243,6 +249,7 @@ async function runTurn(prompt) {
     if (step.exit) process.exit(1);
     // exitAfter: the process ends on its own once the turn is over (an idle leader that dies).
     if (step.exitAfter) setTimeout(() => process.exit(1), step.exitAfter);
+    if (step.exitWhen) setInterval(() => { if (existsSync(step.exitWhen)) process.exit(1); }, 10);
     if (step.hang) await new Promise(() => {});
     await foldMid();
   }

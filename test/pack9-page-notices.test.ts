@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { delay, J, type Page, withPage, skipped, dialog } from "./pack9-page-helpers.ts";
@@ -48,7 +49,7 @@ test("a hold for a tab that is not on screen only says so: no dialog over anothe
     await ev(`__ccDeliver({type:"folderBusy",action:"chat",tabId:${J(tabB)},requestId:"zzz",items:[{tool:"Codex",agoSeconds:3}]});true`);
     await delay(400);
     assert.equal(await ev(dialog), null);
-    assert.ok(await ev(`document.querySelector("#toast").textContent.includes("another agent is working in this folder")`));
+    assert.ok(await ev(`document.querySelector("#toast").textContent.includes("another agent is working in this folder or a related one")`));
   });
 });
 
@@ -130,8 +131,8 @@ test("another tab's writer is worded from the server's seat, role and tab name; 
     await ev(`__ccDeliver({type:"folderBusy",action:"chat",tabId:${J(tabA)},requestId:${J(first.requestId)},items:${J(items)}});true`);
     await waitFor(`(${dialog})!==null`, "the dialog");
     const shown = await ev(dialog);
-    assert.equal(shown.title, "Another agent is working in this folder");
-    assert.equal(shown.body, "Sonny (Coder) in your Design tab is writing code in this folder right now. Atlas (Leader) in your Solo tab is writing code in this folder right now. Working in the same files can overwrite each other's changes.");
+    assert.equal(shown.title, "Another agent is working in this folder or a related one");
+    assert.equal(shown.body, "Sonny (Coder) in your Design tab is writing code in this folder or a related one (a parent or a subfolder) right now. Atlas (Leader) in your Solo tab is writing code in this folder or a related one (a parent or a subfolder) right now. Working in the same files can overwrite each other's changes.");
     assert.deepEqual([shown.ok, shown.cancel], ["Continue anyway", "Cancel"]);
     await shot("d-other-tab-coder.png");
   });

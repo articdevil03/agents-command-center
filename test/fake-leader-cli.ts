@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 // Far-boundary fakes for the Codex and OpenCode leader children. The server swaps its spawn for this one
 // (CC_TEST_FAKE_CLI + CC_TEST_FAKE_LEADER_CLI), so the real leader code, JSON-RPC, HTTP and SSE all run.
 import { spawn } from "node:child_process";

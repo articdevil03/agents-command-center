@@ -1,18 +1,8 @@
 import { review3Mutations } from "./review3.mjs";
 import { neverLaunchedMutations } from "./review2-never-launched.mjs";
 export const review2Mutations = [
-  [
-    "p26r6-unused-planner-abandon",
-    "server/main/fixed-task-tools.ts",
-    "const unusedPlanner = execution?.role === \"planner\"",
-    "const unusedPlanner = false && execution?.role === \"planner\""
-  ],
-  [
-    "p26r6-unused-planner-provenance",
-    "server/main/fixed-task-tools.ts",
-    "const acceptedPlanner = journalOnly && (execution.consumed || !!task?.coordinatorSessions.includes(runId));",
-    "const acceptedPlanner = false;"
-  ],
+  ["p26r6-unused-planner-abandon","server/main/task-execution-recovery.ts","const unusedPlanner = execution?.role === \"planner\"","const unusedPlanner = false && execution?.role === \"planner\""],
+  ["p26r6-unused-planner-provenance","server/main/task-execution-recovery.ts","const acceptedPlanner = journalOnly && (execution.consumed || !!task?.coordinatorSessions.includes(runId));","const acceptedPlanner = false;"],
   [
     "p26r6-plan-budget-recovery",
     "server/fixed-crew/task-store.ts",

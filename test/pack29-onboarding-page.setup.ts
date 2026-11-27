@@ -24,7 +24,9 @@ export const MANAGED = ["claude", "codex", "copilot", "grok"];
 export const UNSUPPORTED = "This tool has no verified sign-in flow in Command Center yet.";
 export const signInPolicy = (managed: string[] = MANAGED): string => `for(const e of state.cliCatalog??[]){if(!e.installable)continue;const m=${J(managed)}.includes(e.id);e.signIn={...(e.signIn??{}),managed:m,unsupportedMessage:m?null:${J(UNSUPPORTED)}};}`;
 export const SIGNIN_POLICY = signInPolicy();
-export const showFirstRun = (ev: Ev, seed: unknown, tools: Tools, extra = ""): Promise<boolean> => deliverState(ev, seed, `state.firstRun={required:true};${SIGNIN_POLICY}${toolsChange(tools)}${CATALOG_QUIET}${extra}`);
+// Legacy tool tests exercise sign-in and ACP consent with Crew only explicitly OFF.
+// Pack B's wizard tests separately exercise the ON gate and starting permission payload.
+export const showFirstRun = (ev: Ev, seed: unknown, tools: Tools, extra = ""): Promise<boolean> => deliverState(ev, seed, `state.firstRun={required:true};state.workflowGates.defaults['crew-only']=false;${SIGNIN_POLICY}${toolsChange(tools)}${CATALOG_QUIET}${extra}`);
 
 export const screen = (ev: Ev): Promise<Record<string, boolean>> => ev(`(()=>{const f=document.querySelector('#first');return {first:!f.hidden,frun:Boolean(f.querySelector('.frun')),
   stage:!document.querySelector('#stage').hidden,side:!document.querySelector('#side').hidden,bodyClass:document.body.classList.contains('first-run'),

@@ -34,7 +34,7 @@ body:not(.light){
   --text:#ededef; --text-2:#b4b4ba; --text-3:#9b9ba2; --msg:#dcdce0;
   --accent:#6aa8ff; --working:#2fd27f; --waiting:#ffb020; --failed:#f26b6b; --idle:#55555c; --done:#6aa8ff;
   --working-text:#4ade94; --warn-text:#ffc35c; --danger-text:#ff8f8f; --count-text:#2a1a00; --adv:#a9acff;
-  --card:0 1px 2px 0 #00000066,0 0 0 1px #ffffff12;
+  --card:0 0 0 1px #ffffff12,0 1px 2px 0 #00000066; /* ring first: painted over the drop shadow, so a card's bottom edge stays visible */
   --panel:0 2px 6px 0 #00000059,0 0 0 1px #ffffff14;
   --lift:0 18px 44px -8px #000000b3,0 0 0 1px #ffffff1a;
   --field:0 1px 2px #00000066,0 0 0 1px #ffffff17;
@@ -68,7 +68,7 @@ svg{flex:none}
 .lg svg{display:block}
 
 /* ---------- top bar: project tabs ---------- */
-#app{height:100%;display:grid;grid-template-rows:58px minmax(0,1fr)}
+#app{height:100%;display:grid;grid-template-rows:58px auto minmax(0,1fr)}
 /* The app window has no title bar: this bar drags it, and everything clickable on or over it is not a drag area. */
 #top{display:flex;align-items:flex-end;gap:8px;padding:0 14px 0 18px;position:relative;z-index:3;min-width:0;-webkit-app-region:drag}
 #top :is(button,input,a,[role=tab]),#ptabs,.pop,.modal,.scrim,.toast,#undo,#conn,#winBtns{-webkit-app-region:no-drag}
@@ -115,7 +115,7 @@ body:not(.light) .themetg button[aria-checked="true"]{background:var(--sel)}
 .winbtns{display:flex;gap:6px;margin-left:8px;flex:none}
 #winMax[data-maximized="true"] .wmax,#winMax:not([data-maximized="true"]) .wrestore{display:none}
 #winClose:hover{background:var(--close-hv);box-shadow:none;color:#fff}
-#conn{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:60;padding:8px 14px;border-radius:12px;background:var(--sf);color:var(--warn-text);font-size:13px;font-weight:500;display:flex;gap:10px;align-items:center;box-shadow:var(--lift);white-space:nowrap}
+#conn{position:relative;justify-self:center;max-width:calc(100% - 32px);white-space:normal;flex-wrap:wrap;z-index:60;padding:8px 14px;border-radius:12px;background:var(--sf);color:var(--warn-text);font-size:13px;font-weight:500;display:flex;gap:10px;align-items:center;box-shadow:var(--lift);}
 #conn.off{color:var(--danger-text)}
 #conn button{font-weight:600;text-decoration:underline}
 
@@ -227,9 +227,10 @@ body.light .seat.work{--k:color-mix(in oklab,var(--c,var(--working)) 78%,#000)}
 .soft .udot{position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;background:var(--waiting);border:2px solid var(--sf)}
 
 /* status line */
-.sline{display:flex;align-items:center;gap:10px;padding:0 16px 12px 18px;min-width:0;border-bottom:1px solid var(--line)}
+/* One row: status (shortens first), spacer, saved state, Save, chat options; Save's receipt (#saveLine) is a second row under them. */
+.sline{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr) repeat(3,auto);align-items:center;gap:4px 10px;padding:0 16px 12px 18px;min-width:0;border-bottom:1px solid var(--line)}
 #statusBtn{display:flex;align-items:center;gap:10px;min-width:0;flex:0 1 auto;border-radius:10px;padding:2px 8px 2px 2px;text-align:left;overflow:hidden}
-.pill{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:9px;font-weight:600;font-size:13.5px;white-space:nowrap;flex:0 1 auto;min-width:0;background:var(--tb);max-width:520px}
+.pill{flex-shrink:0;position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:9px;font-weight:600;font-size:13.5px;white-space:nowrap;flex:0 0 auto;min-width:84px;background:var(--tb);max-width:min(520px,100%)}
 .pill.work::after,.vstat.working::after{content:"";position:absolute;left:0;bottom:0;width:36%;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,currentColor,transparent);opacity:.7;transform:translateX(-100%);animation:sweep 2s var(--ease) infinite}
 .pill.wait::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:2px;border-radius:2px;background:var(--waiting);animation:needs 2.4s ease-in-out infinite}
 .pill .pt{overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -243,3 +244,7 @@ body.light .seat.work{--k:color-mix(in oklab,var(--c,var(--working)) 78%,#000)}
 .savest .spin{display:inline-block;margin-right:6px;vertical-align:-2px}
 .savest.warn{color:var(--warn-text)} .savest.bad{color:var(--danger-text)}
 
+/* Pack B, B8: the hidden connection banner takes no grid row, so the panel is placed on the stretching row explicitly (it shrank to its content before). */
+#conn{grid-row:2} #main{grid-row:3}
+/* the folder that tells two tabs with the same name apart (the server's duplicateName hint) */
+.tab .dup-hint,.ptab .dup-hint{flex:0 1 auto}

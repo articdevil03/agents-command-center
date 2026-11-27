@@ -1,9 +1,15 @@
 import test from "node:test";
+import { Writable } from "node:stream";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 import { setEnv } from "./temp-root.ts";
-import { config, runner, history, leader, FakeProc, makeRun, captureCallbacks, spawnReturning, runArtifact, startRunnerRun } from "./runner-helpers.ts";
+import { config, runner, history, leader, FakeProc as PreviousFakeProc, makeRun, captureCallbacks, spawnReturning, runArtifact, startRunnerRun } from "./runner-helpers.ts";
+
+// The old mock encoded ignored stdin. Claude now requires a writable pipe.
+class FakeProc extends PreviousFakeProc {
+  stdin = new Writable({ write(_bytes, _encoding, done) { done(); } });
+}
 
 test("runSeat: private data-root variables are removed from child environments", () => {
   const restore = setEnv({ CC_DATA_DIR: "C:/private/never-read", CC_TEST_FORCE_PACKAGED: "1", CC_APP_KEY: "test-app-key-must-not-leak" });
@@ -64,7 +70,8 @@ test("runSeat: an unconfirmed kill writes no exit marker before the real close",
   const proc = new FakeProc(), killer = new FakeProc(), run = makeRun({ runId: "marker-after-close" });
   const timestamp = startRunnerRun(run, "x", captureCallbacks().callbacks, spawnReturning(proc));
   runner.killRun("marker-after-close", ((command: string) => command === "taskkill" ? killer : proc) as any); killer.emit("error", new Error("failed"));
-  assert.equal(existsSync(runArtifact(run, timestamp, "log")), false, "a log marker cannot exist before the process closes");
+  const log = runArtifact(run, timestamp, "log");
+  assert.equal(history.parseOutcome(existsSync(log) ? readFileSync(log, "utf8") : ""), null, "an exit marker cannot exist before the process closes");
   proc.emit("close", null);
 });
 

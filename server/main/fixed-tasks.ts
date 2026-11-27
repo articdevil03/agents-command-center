@@ -1,3 +1,4 @@
+import { retryScratchCleanup } from "../fixed-crew/task-scratch-cleanup.ts";
 import { createTaskStore } from "../fixed-crew/task-store.ts";
 import { digest } from "../fixed-crew/task-revision.ts";
 import { dataRoot, fixedTasks, setFixedTasks, workspaces } from "./state.ts";
@@ -14,11 +15,16 @@ import { executionJournal } from "../fixed-crew/task-execution.ts";
 import { applyTaskEvent } from "./fixed-task-launch.ts";
 
 export function initializeFixedTasks(): void {
+  try { retryScratchCleanup(dataRoot); }
+  catch (error) { console.error(`Scratch cleanup recovery pending: ${(error as Error).message}`); }
   setFixedTasks(createTaskStore(dataRoot, (tabId) => {
     const tab = tabLocation(tabId)?.tab;
     if (!tab || !isFixedTab(tab)) throw new Error("A current fixed crew tab is required");
     fixedCrewOf(tab);
     return tab.folder;
+  }, (tabId, role) => {
+    const tab = tabLocation(tabId)?.tab;
+    return tab && isFixedTab(tab) ? fixedCrewOf(tab).preferences[role].assignment ?? undefined : undefined;
   }));
   for (const tab of workspaces.projects.flatMap((p) => p.tabs)) {
     if (!isFixedTab(tab)) continue;

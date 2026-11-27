@@ -4,6 +4,7 @@ import { isSafeSeatId, acpKindOf, isAcpKind, type LaunchStamp } from "../config.
 import { runSeat, logsDir, type RunnerRun } from "../runner.ts";
 import type { LaunchResult } from "../leader-tools.ts";
 import type { RateLimitWindows } from "../agent-usage.ts";
+import { seatsFrom } from "../process-core.ts";
 import { runEvent } from "../process.ts";
 import { endRunWindow } from "./activity.ts";
 import { askerOf, denyRunApprovals, leaderNameOf } from "./approvals.ts";
@@ -17,6 +18,8 @@ import {
 } from "./state.ts";
 import { crewDefinition, tabLocation } from "./tabs.ts";
 import { refreshTabDetails } from "./workspace.ts";
+import { FIXED_CREW } from "../fixed-crew/roster.ts";
+import { LEADER_ACCESS } from "../fixed-crew/role-prompts.ts";
 import { isFixedTab } from "../fixed-crew/runtime.ts";
 import { executionJournal, saveJournal } from "../fixed-crew/task-execution.ts";
 import { assertFixedTaskLaunch, fixedExecution, fixedRunLog, fixedRunStatus, fixedTreeEnd, fixedWorkerPrompt, type FixedLaunchContext } from "./fixed-task-launch.ts";
@@ -62,8 +65,9 @@ export function launchWorker(tabId: string, slot: string, prompt: string, source
     && reservation.role === selected.role && selected.role === "leader" && slot === "leader"
     && ["check", "visualCheck"].includes(selected.kind) && reservation.executionCapability === "run-commands"
     ? "run-commands" as const : undefined;
-  const member = selected ? { ...crewDefinition(location.tab, slot)!, ...selected.assignment } : crewDefinition(location.tab, slot);
-  const definition = crewDefinition(location.tab, slot);
+  const role = selected ? FIXED_CREW.find((seat) => seat.slot === slot) : undefined;
+  const definition = crewDefinition(location.tab, slot) ?? (role && selected ? { ...role, name: role.role, isLeader: slot === "leader", ...selected.assignment } : undefined);
+  const member = selected ? { ...definition!, ...selected.assignment } : definition;
   if (!member || !definition) return { ok: false, error: `This position is no longer available in ${location.tab.name}. Choose an existing position.` };
   if (selected && ["check", "visualCheck"].includes(selected.kind) && isAcpKind(member.cli)) return { ok: false,
     error: `The ${definition.role} position in ${location.tab.name} cannot run checks with this CLI. Choose a Claude, OpenCode or Codex position for checks.` };
@@ -105,9 +109,10 @@ export function launchWorker(tabId: string, slot: string, prompt: string, source
   launchSafety.timestamps.push({ tabId, at: now });
 
   const run: RunnerRun = {
-    runId: selected?.id ?? randomUUID(), seatKey, slotId: slot, name: member.name, cli: member.cli, model: member.model,
+    runId: selected?.id ?? randomUUID(), tabId, taskId: selected?.taskId ?? null, seatKey, slotId: slot, name: member.name, cli: member.cli, model: member.model,
     effort: member.effort, folder: location.tab.folder, canWrite: definition.canWrite === true, startedAt: Date.now(),
     ...(executionCapability ? { executionCapability } : {}),
+    ...(launchContext?.scratch ? { scratchTemp: launchContext.scratch.temp } : {}),
     // Only a Claude run can have an advisor; a CLI added in Settings runs through its own start command.
     ...(member.cli === "claude" && member.advisor ? { advisor: member.advisor } : {}),
     ...(acp ? { acp } : {}),
@@ -153,8 +158,8 @@ export function launchWorker(tabId: string, slot: string, prompt: string, source
   let result: ReturnType<typeof runSeat>;
   // The fixed role prompt goes in front of every launch here, the one place they all pass.
   try {
-    let workerPrompt = fixedWorkerPrompt(tabId, run.runId, prompt);
-    if (executionCapability) workerPrompt = workerPrompt.replace("You are read-only. Do not edit project files.",
+    let workerPrompt = fixedWorkerPrompt(tabId, run.runId, prompt, launchContext?.shippingOffer, launchContext?.scratch);
+    if (executionCapability) workerPrompt = workerPrompt.replace(slot === "leader" ? LEADER_ACCESS : "You are read-only. Do not edit project files.",
       "You can run commands and may write files while executing the approved checks. Report commands, results and any files changed. Stay within the assigned folder and approved scope. Do not run git commit or git push: shipping happens only through the app's own commit and push actions.");
     result = runSeat(run, workerPrompt, {
     onTreeEnd: (startedRun, evidence) => { if (fixed) fixedTreeEnd(tabId, startedRun.runId, evidence === "confirmed"); },
@@ -186,6 +191,7 @@ export function launchWorker(tabId: string, slot: string, prompt: string, source
       if (status === "working") {
         if (!runWindows.has(startedRun.runId)) runWindows.set(startedRun.runId, folderActivity.beginOwn(startedRun.folder));
         if (!runtime) return;
+        runtime.state = { ...runtime.state, seats: [...runtime.state.seats.filter((seat) => seat.slotId !== slot), ...seatsFrom([member])] };
         runtime.state = runEvent(runtime.state, { type: "start", run: { id: startedRun.runId, seatSlotId: slot, label: prompt.slice(0, 120), startedAt: startedRun.startedAt } });
         stallTrackers.startRun(startedRun.runId, startedRun.startedAt);
         broadcast({ type: "runStart", tabId, runId: startedRun.runId, seatKey, cli: startedRun.cli, model: startedRun.model, effort: startedRun.effort, folder: startedRun.folder, startedAt: startedRun.startedAt, canWrite: startedRun.canWrite, launchedBy: startedBy });

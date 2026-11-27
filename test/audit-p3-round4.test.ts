@@ -4,12 +4,14 @@ import { ChildProcess } from "node:child_process";
 import { PassThrough, Writable } from "node:stream";
 import { join } from "node:path";
 import { importWithTempDataRoot, scratchDir } from "./temp-root.ts";
+import { fixtureLeaderOptions } from "./crew-only-fixture.ts";
 
-const { modules: { buildLeaderOptions, createCodexLeader, createAcpLeader } } = await importWithTempDataRoot(async () => ({
+const { modules: { buildLeaderOptions: originalLeaderOptions, createCodexLeader, createAcpLeader } } = await importWithTempDataRoot(async () => ({
   buildLeaderOptions: (await import("../server/leader.ts")).buildLeaderOptions,
   createCodexLeader: (await import("../server/leader-codex.ts")).createCodexLeader,
   createAcpLeader: (await import("../server/leader-acp.ts")).createAcpLeader,
 }));
+const buildLeaderOptions = fixtureLeaderOptions(originalLeaderOptions);
 const folder = scratchDir();
 const privateText = "turn failed in fake POST /private req_SECRET C:/Users/someone";
 const authText = "Authentication required POST /private req_SECRET";
@@ -84,8 +86,8 @@ async function failure(kind: "Codex" | "ACP", site: string, raw = privateText, c
     return child;
   };
   const leader = kind === "Codex"
-    ? createCodexLeader({ model: "fake", effort: "medium" }, folder, cb, { tools: [], mode: "accept", ask: async () => false, spawnFn: spawn, startTimeoutMs: 1000 })
-    : createAcpLeader({ model: "fake", effort: "medium" }, folder, cb, { cli: { name: "Fake", program: "fake", args: [] }, spawnFn: spawn, startTimeoutMs: 1000 });
+    ? createCodexLeader({ model: "fake", effort: "medium" }, folder, cb, { crewOnly: () => false, tools: [], mode: "accept", ask: async () => false, spawnFn: spawn, startTimeoutMs: 1000 })
+    : createAcpLeader({ model: "fake", effort: "medium" }, folder, cb, { crewOnly: () => false, cli: { name: "Fake", program: "fake", args: [] }, spawnFn: spawn, startTimeoutMs: 1000 });
   let timer: ReturnType<typeof setTimeout>;
   try {
     if (!["spawn", "ready", "startText"].includes(site)) {

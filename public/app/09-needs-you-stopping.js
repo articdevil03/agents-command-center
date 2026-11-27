@@ -75,8 +75,9 @@
     for (const request of serverState?.requests ?? []) if (request.status === "pending" && request.toTabId === tab.id) items.push({ type: "request", tab, request });
     for (const run of unseenFailedRuns(tab)) items.push({ type: "failed", tab, run, bad: true });
     for (const run of (tab.runs ?? []).filter((item) => item.status === "working" && item.stalled)) items.push({ type: "stalled", tab, run, bad: true });
+    for (const run of tab.recoveryRuns ?? []) if ((run.stuck || run.ownerReleased) && !run.processEnded && !run.receiptExists) items.push({ type: "recovery", tab, run, bad: true });
     const safety = serverState?.launchSafety ?? {};
-    for (const row of safety.uncertain ?? []) if (tabIdOfKey(row.seatKey ?? row.seatId) === tab.id) items.push({ type: "uncertain", tab, row, bad: true });
+    for (const row of safety.uncertain ?? []) if (tabIdOfKey(row.seatKey ?? row.seatId) === tab.id && !items.some((item) => item.type === "recovery" && item.run.runId === row.runId)) items.push({ type: "uncertain", tab, row, bad: true });
     for (const row of safety.blocked ?? []) { const key = typeof row === "string" ? row : row?.seatKey ?? row?.seatId; if (tabIdOfKey(key) === tab.id) items.push({ type: "blocked", tab, key }); }
     for (const row of safety.notices ?? []) if (row.pending && tabIdOfKey(row.seatKey ?? row.seatId) === tab.id) items.push({ type: "notice", tab, row });
     const save = saveStates.get(tab.id);
@@ -104,7 +105,13 @@
   function safetyPosition(key) { return seatNameOfKey(key); }
   // Said for a seat whose CLI cannot enforce read-only (Codex, an ACP CLI): it is only asked not to write, so a stop that was not confirmed may still be writing.
   function readOnlyWarning(seat) { return seat && cliCap(seat.cli)?.readOnlyEnforced === false ? `<p class="safety-warning">${esc(seat.name)} runs on ${esc(cliLabel(seat.cli))}, which cannot be held read-only. It can still write.</p>` : ""; }
-  function phraseInput(attr, key, label, placeholder) { const draftKey = `${attr}:${key}`; return `<input class="inp phrase" ${attr}="${esc(key)}" data-phrase-key="${esc(draftKey)}" value="${esc(phraseDrafts.get(draftKey) ?? "")}" aria-label="${esc(label)}" placeholder="${esc(placeholder)}" autocomplete="off">`; }
+  // A typed phrase: the words are shown as text (not only a placeholder), the field says whether it matches, and its buttons stay off until it does.
+  const phraseState = (value, phrase) => value === phrase ? "Matches" : value ? "Does not match yet" : "Not typed yet";
+  function phraseInput(attr, key, label, phrase) {
+    const draftKey = `${attr}:${key}`, value = phraseDrafts.get(draftKey) ?? "", id = `phrase-${draftKey.replace(/[^\w-]/g, "_")}`;
+    return `<div class="phrase-box"><label class="phrase-need" for="${esc(id)}">Type exactly: <b>${esc(phrase)}</b></label><input class="inp phrase" id="${esc(id)}" ${attr}="${esc(key)}" data-phrase-key="${esc(draftKey)}" data-phrase="${esc(phrase)}" value="${esc(value)}" aria-label="${esc(label)}" aria-describedby="${esc(id)}-state" autocomplete="off" spellcheck="false"><small class="phrase-state${value === phrase ? " ok" : ""}" id="${esc(id)}-state" aria-live="polite">${esc(phraseState(value, phrase))}</small></div>`;
+  }
+  const phraseGate = (attr, key, phrase) => { const draftKey = `${attr}:${key}`; return ` data-needs-phrase="${esc(draftKey)}"${(phraseDrafts.get(draftKey) ?? "") === phrase ? "" : " disabled"}`; };
   function requestCard(request, incoming) {
     const actionKey = `request-resolve-${request.id}`;
     const localRequestId = settingsActionId(actionKey);
@@ -122,19 +129,20 @@
   }
   function attentionCard(item) {
     const tab = item.tab;
-    if (item.type === "toolApproval") return `<div class="ncard apx">${whereLine(item)}<b>${esc(approvalTitle(item.approval.tool, tab, item.approval.askedBy))}</b><code class="approval-code"><span class="approval-path">${esc(item.approval.summary)}</span></code><div class="acts"><button type="button" class="btn sm primary" data-wait-approval="${esc(item.approval.approvalId)}" data-approval-tab="${esc(tab.id)}">Open it</button><span class="st">Answer it above ${esc(tab.name)}'s composer</span></div></div>`;
+    if (item.type === "toolApproval") return `<div class="ncard apx">${whereLine(item)}<b>${esc(approvalTitle(item.approval.tool, tab, item.approval.askedBy))}</b>${item.approval.tool === "work-rule-change" && window.CC_WORK_RULES?.inboxLine ? window.CC_WORK_RULES.inboxLine(item.approval) : item.approval.tool === "memory-change" && window.CC_MEMORY?.inboxLine ? window.CC_MEMORY.inboxLine(item.approval) : `<code class="approval-code"><span class="approval-path">${esc(readableSummary(item.approval.summary))}</span></code>`}<div class="acts"><button type="button" class="btn sm primary" data-wait-approval="${esc(item.approval.approvalId)}" data-approval-tab="${esc(tab.id)}">Open it</button><span class="st">Answer it above ${esc(tab.name)}'s composer</span></div></div>`;
     if (item.type === "request") return requestCard(item.request, true);
+    if (item.type === "recovery") return `<div class="ncard bad" data-recovery-attention="${esc(item.run.runId)}">${whereLine(item)}<b>A run's process end is unknown</b><p>${item.run.ownerReleased ? "Released by you. It may still be running and editing files." : "Check this run before work can continue."}</p><div class="acts"><button type="button" class="btn sm primary" data-open-seat="leader" data-open-tab="${esc(tab.id)}">Open recovery</button></div></div>`;
     if (item.type === "failed") return `<div class="ncard bad">${whereLine(item)}<b>${esc(item.run.seatName)}'s run failed</b><p>${plainMd(item.run.label)} · ${esc(item.run.outcome ?? "failed")}${item.run.endedAt ? ` · ${esc(agoText(item.run.endedAt))}` : ""}</p><div class="acts"><button type="button" class="btn sm primary" data-open-seat="${esc(item.run.seatSlotId)}" data-open-tab="${esc(tab.id)}">Open ${esc(item.run.seatName)}</button><button type="button" class="btn sm" data-dismiss-run="${esc(item.run.runId)}">Dismiss</button></div></div>`;
     if (item.type === "stalled") return `<div class="ncard bad">${whereLine(item)}<b>${esc(item.run.seatName)}'s run stalled</b><p>${plainMd(item.run.label)}: no output for ${STALL_MINUTES} minutes. It was not relaunched by itself.</p><div class="acts"><button type="button" class="btn sm primary" data-open-seat="${esc(item.run.seatSlotId)}" data-open-tab="${esc(tab.id)}">Watch it</button><button type="button" class="btn sm danger" data-stop-run="${esc(item.run.runId)}">Stop this run</button></div></div>`;
     if (item.type === "uncertain") {
       const key = item.row.seatKey ?? item.row.seatId ?? "unknown seat", runId = item.row.runId, owner = seatOfKey(key);
       const run = owner.tab?.runs?.find((candidate) => candidate.runId === runId);
       const sameSeat = uncertainRows().filter((row) => (row.seatKey ?? row.seatId) === key).length;
-      return `<div class="ncard bad">${whereLine(item, key)}<b>Stop not confirmed · ${esc(safetyPosition(key))}</b><p>${esc(safetyPosition(key))} may still be running and editing files${run ? ` (${plainMd(run.label)})` : ""}. Process PID ${esc(item.row.pid ?? "unknown")}. Try to stop it again, or release it if you are sure.</p>${readOnlyWarning(owner.seat)}${runId ? `<div class="acts"><button type="button" class="btn sm" data-retry-kill="${esc(runId)}">Try to stop again</button></div>` : ""}<div class="acts">${phraseInput("data-confirm-release", runId ?? key, `Confirm release for ${safetyPosition(key)}`, STOP_CONFIRM)}<button type="button" class="btn sm danger" data-release="${esc(runId ?? "")}" data-release-seat="${esc(key)}">Release</button>${sameSeat > 1 && runId ? `<button type="button" class="btn sm danger" data-release-all="${esc(key)}" data-release-ref="${esc(runId)}">Release all ${sameSeat} for ${esc(owner.seat?.name ?? "this seat")}</button>` : ""}</div></div>`;
+      return `<div class="ncard bad">${whereLine(item, key)}<b>Stop not confirmed · ${esc(safetyPosition(key))}</b><p>${esc(safetyPosition(key))} may still be running and editing files${run ? ` (${plainMd(run.label)})` : ""}. Process PID ${esc(item.row.pid ?? "unknown")}. Try to stop it again, or release it if you are sure.</p>${readOnlyWarning(owner.seat)}${runId ? `<div class="acts"><button type="button" class="btn sm" data-retry-kill="${esc(runId)}">Try to stop again</button></div>` : ""}<div class="acts">${phraseInput("data-confirm-release", runId ?? key, `Confirm release for ${safetyPosition(key)}`, STOP_CONFIRM)}<button type="button" class="btn sm danger" data-release="${esc(runId ?? "")}" data-release-seat="${esc(key)}"${phraseGate("data-confirm-release", runId ?? key, STOP_CONFIRM)}>Release</button>${sameSeat > 1 && runId ? `<button type="button" class="btn sm danger" data-release-all="${esc(key)}" data-release-ref="${esc(runId)}"${phraseGate("data-confirm-release", runId, STOP_CONFIRM)}>Release all ${sameSeat} for ${esc(owner.seat?.name ?? "this seat")}</button>` : ""}</div></div>`;
     }
     if (item.type === "blocked") {
       const owner = seatOfKey(item.key);
-      return `<div class="ncard">${whereLine(item, item.key)}<b>Launch blocked · ${esc(safetyPosition(item.key))}</b><p>${esc(owner.seat?.name ?? "This seat")} was stopped and cannot start again, by you or by ${esc(owner.tab ? leaderName(owner.tab) : "a leader")}, until you allow it.</p>${readOnlyWarning(owner.seat)}<div class="acts">${phraseInput("data-confirm-unblock", item.key, `Confirm unblock for ${safetyPosition(item.key)}`, UNBLOCK_CONFIRM)}<button type="button" class="btn sm" data-unblock="${esc(item.key)}">Allow again</button></div></div>`;
+      return `<div class="ncard">${whereLine(item, item.key)}<b>Launch blocked · ${esc(safetyPosition(item.key))}</b><p>${esc(owner.seat?.name ?? "This seat")} was stopped and cannot start again, by you or by ${esc(owner.tab ? leaderName(owner.tab) : "a leader")}, until you allow it.</p>${readOnlyWarning(owner.seat)}<div class="acts">${phraseInput("data-confirm-unblock", item.key, `Confirm unblock for ${safetyPosition(item.key)}`, UNBLOCK_CONFIRM)}<button type="button" class="btn sm" data-unblock="${esc(item.key)}"${phraseGate("data-confirm-unblock", item.key, UNBLOCK_CONFIRM)}>Allow again</button></div></div>`;
     }
     if (item.type === "notice") return `<div class="ncard">${whereLine(item, item.row.seatKey ?? item.row.seatId)}<b>Launch outcome unconfirmed · ${esc(safetyPosition(item.row.seatKey ?? item.row.seatId))}</b><p>${esc(item.row.source ?? "Command Center")} started ${plainMd(item.row.brief ?? "a run")}. The server could not confirm whether it launched; check ${esc(item.row.seatName ?? "the seat")} before running it again.</p><div class="acts"><button type="button" class="btn sm" data-ack-notice="${esc(item.row.id)}">Acknowledge</button></div></div>`;
     if (item.type === "save") return `<div class="ncard bad">${whereLine(item)}<b>${item.save.status === "failed" ? "Save failed" : "Save not confirmed"}</b><p>${esc(item.save.message)}</p><div class="acts"><button type="button" class="btn sm primary" data-save-tab="${esc(tab.id)}">Retry save</button></div></div>`;
@@ -158,7 +166,9 @@
     list.innerHTML = items.length ? items.map(attentionCard).join("") : '<div class="allclear"><b>Nothing needs you right now</b><span>Approvals, requests and stopped or failed work show up here.</span></div>';
     const safety = serverState?.launchSafety ?? {};
     const released = safety.released ?? [], recordNotices = (safety.notices ?? []).filter((row) => !row.pending);
-    records.innerHTML = `${released.length ? `<div class="grp">Released without a confirmed exit · ${released.length}</div>${released.map((row) => { const owner = seatOfKey(row.seatId); return `<div class="ncard sent"><div class="route"><span class="tg">PID ${esc(row.pid)}</span><span class="tg" title="${esc(safetyPosition(row.seatId))}">${esc(safetyPosition(row.seatId))}</span></div><p>${esc(owner.tab ? tabLabel(owner.tab.id) : owner.legacy ? "Earlier position" : "Removed tab")}. Released by you; it may still be running. The seat stays blocked until you allow it.</p></div>`; }).join("")}` : ""}${recordNotices.length ? `<div class="grp row"><span>Launch records · ${recordNotices.length}</span><button type="button" class="btn sm" data-ack-all>Acknowledge all</button></div>${recordNotices.map((row) => { const owner = seatOfKey(row.seatKey ?? row.seatId); return `<div class="ncard sent"><div class="route"><span class="tg" title="${esc(row.source ?? "Command Center")}">${esc(row.source === "Local client" ? "You" : row.source ?? "Command Center")}</span><span class="route-arrow" aria-label="to">&#8594;</span><span class="tg" title="${esc(safetyPosition(row.seatKey ?? row.seatId))}">${esc(safetyPosition(row.seatKey ?? row.seatId))}</span><span class="spacer"></span><span class="faint" title="${esc(owner.tab ? tabLabel(owner.tab.id) : "Removed tab")}">${esc(owner.tab ? tabLabel(owner.tab.id) : "Removed tab")}</span></div><p>Launched: ${plainMd(row.brief ?? "")}</p><div class="acts"><button type="button" class="btn sm" data-ack-notice="${esc(row.id)}">Acknowledge</button></div></div>`; }).join("")}` : ""}`;
+    // Gates OFF per tab (public/gates/status.js): shown as a record, never counted as something that needs you.
+    const gatesOff = globalThis.CC_GATES?.needsYouHtml(allTabs().filter(({ project, tab }) => !hiddenProject(project.id) && !hiddenTab(tab.id)), esc, serverState, tabLabel) ?? "";
+    records.innerHTML = `${gatesOff}${released.length ? `<div class="grp">Released without a confirmed exit · ${released.length}</div>${released.map((row) => { const owner = seatOfKey(row.seatId); return `<div class="ncard sent"><div class="route"><span class="tg">PID ${esc(row.pid)}</span><span class="tg" title="${esc(safetyPosition(row.seatId))}">${esc(safetyPosition(row.seatId))}</span></div><p>${esc(owner.tab ? tabLabel(owner.tab.id) : owner.legacy ? "Earlier position" : "Removed tab")}. Released by you; it may still be running. The seat stays blocked until you allow it.</p></div>`; }).join("")}` : ""}${recordNotices.length ? `<div class="grp row"><span>Launch records · ${recordNotices.length}</span><button type="button" class="btn sm" data-ack-all>Acknowledge all</button></div>${recordNotices.map((row) => { const owner = seatOfKey(row.seatKey ?? row.seatId); return `<div class="ncard sent"><div class="route"><span class="tg" title="${esc(row.source ?? "Command Center")}">${esc(row.source === "Local client" ? "You" : row.source ?? "Command Center")}</span><span class="route-arrow" aria-label="to">&#8594;</span><span class="tg" title="${esc(safetyPosition(row.seatKey ?? row.seatId))}">${esc(safetyPosition(row.seatKey ?? row.seatId))}</span><span class="spacer"></span><span class="faint" title="${esc(owner.tab ? tabLabel(owner.tab.id) : "Removed tab")}">${esc(owner.tab ? tabLabel(owner.tab.id) : "Removed tab")}</span></div><p>Launched: ${plainMd(row.brief ?? "")}</p><div class="acts"><button type="button" class="btn sm" data-ack-notice="${esc(row.id)}">Acknowledge</button></div></div>`; }).join("")}` : ""}`;
     bindInbox($("inboxPop"));
     renderRequests();
     if (focusKey && !document.activeElement?.isConnected) { const next = $$(focusKey).find(shown); if (next) { next.focus({ preventScroll: true }); if (selection && next.setSelectionRange) try { next.setSelectionRange(selection[0], selection[1]); } catch { /* not a text field */ } } }
@@ -175,7 +185,13 @@
     root.querySelectorAll("[data-dismiss-run]").forEach((button) => button.addEventListener("click", () => { dismissedRuns.add(button.dataset.dismissRun); saveDismissed(); renderAll(); }));
     root.querySelectorAll("[data-save-tab]").forEach((button) => button.addEventListener("click", () => { const tab = findTab(button.dataset.saveTab); if (!tab) return; closePopovers(); if (tab.id !== currentTab()?.id) selectTabFromUser(tab.id); startSave(tab); }));
     root.querySelectorAll("[data-stop-run]").forEach((button) => button.addEventListener("click", () => killRun(button.dataset.stopRun)));
-    root.querySelectorAll("[data-phrase-key]").forEach((input) => input.addEventListener("input", () => phraseDrafts.set(input.dataset.phraseKey, input.value)));
+    root.querySelectorAll("[data-phrase-key]").forEach((input) => input.addEventListener("input", () => {
+      const key = input.dataset.phraseKey, matches = input.value === input.dataset.phrase;
+      phraseDrafts.set(key, input.value);
+      const state = input.parentElement?.querySelector(".phrase-state");
+      if (state) { state.textContent = phraseState(input.value, input.dataset.phrase); state.classList.toggle("ok", matches); }
+      root.querySelectorAll(`[data-needs-phrase="${CSS.escape(key)}"]`).forEach((button) => { button.disabled = !matches; });
+    }));
     root.querySelectorAll("[data-unblock]").forEach((button) => button.addEventListener("click", () => {
       const seatKey = button.dataset.unblock; const confirm = root.querySelector(`[data-confirm-unblock="${CSS.escape(seatKey)}"]`)?.value ?? "";
       if (confirm !== UNBLOCK_CONFIRM) { showToast(`Type ${UNBLOCK_CONFIRM} to unblock this seat`); return; }
@@ -304,73 +320,6 @@
     confirmAction({ title: `Allow ${seat.name} to launch again?`, body: `${seat.name} was stopped. Once allowed, you or ${leaderName(tab)} can start it again.`, ok: "Allow again", phrase: UNBLOCK_CONFIRM }, (typed) => {
       send({ type: "unblockSeat", seatKey: key, confirm: typed });
     }, opener);
-  }
-
-  // ---------- composer extras ----------
-  const PERMISSIONS = [
-    // Each CLI enforces a mode its own way (PROTOCOL.md, Limits): only Claude's wording is a promise; Codex and OpenCode say what really happens.
-    ["ask", "Ask before edits", (name, cli) => cli === "codex" ? `${name} asks for commands Codex judges unsafe. Some commands and file writes can still go through without asking`
-      : cli === "opencode" ? `${name} asks before edits and commands. Reading files and folders does not ask`
-      : `${name} asks before changing any file or running a command`],
-    ["accept", "Auto-accept edits", (_name, cli) => cli === "codex" ? "Edits and commands inside the folder go through. Codex asks when it needs more access" : "Edits go through, commands still ask"],
-    ["plan", "Plan only", (_name, cli) => cli === "codex" ? "Codex's read-only mode. It is not a lock: a command can still write a file"
-      : cli === "opencode" ? "Edits are denied. Commands still ask, and a command you allow can still write a file"
-      : "Reads and plans, changes nothing"],
-    ["bypass", "Bypass permissions", (name) => `${name} runs everything without asking. Crew access does not change. Use with care.`],
-  ];
-  let permissionRefocus = false;
-  const acpWarning = (tab) => `${tab.acpLeader?.name ?? leaderName(tab)} may edit files and run commands without asking. Command Center cannot make it ask yet.`;
-  function permissionActionFor(tab) {
-    const requestId = pendingPermissionAction.get(tab?.id) ?? permissionActionResults.get(tab?.id)?.requestId;
-    return (requestId && (actionStateFor(requestId) ?? { requestId, status: "running", message: "Working" })) || tab?.permissionAction || null;
-  }
-  function renderPermissionButton(tab) {
-    const button = $("permBtn");
-    if (!tab) { button.disabled = true; button.textContent = "Permission"; button.dataset.p = "ask"; $("acpNote").hidden = true; return; }
-    const mode = tab.permissionMode ?? serverState?.settings?.permissionModes?.[tab.id] ?? "accept";
-    $("acpNote").hidden = !tab.acpLeader; $("acpNote").textContent = tab.acpLeader ? acpWarning(tab) : "";
-    const action = permissionActionFor(tab);
-    const label = PERMISSIONS.find(([id]) => id === mode)?.[1] ?? "Unknown";
-    // The browser drops focus from a button that becomes disabled; hand it back once the change settles.
-    if (action?.status === "running" && document.activeElement === button) permissionRefocus = true;
-    button.disabled = action?.status === "running";
-    if (!button.disabled && permissionRefocus) {
-      permissionRefocus = false;
-      if (!document.activeElement || document.activeElement === document.body) button.focus({ preventScroll: true });
-    }
-    button.dataset.p = mode;
-    const state = action?.status === "running" ? '<span class="perm-state">· Applying</span>' : action?.status === "failed" ? '<span class="perm-state bad">· Not changed</span>' : "";
-    button.innerHTML = `<i class="perm-dot" aria-hidden="true"></i><span data-permission-label>${esc(label)}</span>${state}<svg class="perm-chevron" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m3 4.5 3 3 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    button.title = action?.message ? `${label}: ${action.message}` : `Permission mode: ${label}`;
-    button.setAttribute("aria-label", `Permission mode: ${label}${action?.status === "running" ? ", applying" : action?.status === "failed" ? ", not changed" : ""}`);
-  }
-  function openPermissionPicker(tab, anchor) {
-    if (!tab) return;
-    const mode = tab.permissionMode ?? serverState?.settings?.permissionModes?.[tab.id] ?? "accept";
-    const action = permissionActionFor(tab);
-    const name = leaderName(tab), cli = leader(tab)?.cli;
-    const pop = $("permPop");
-    if (tab.acpLeader) {
-      // An ACP CLI decides by itself whether it asks (it can edit without ever asking): Full access is the only mode it has, so Ask, Accept and Plan are not offered.
-      pop.innerHTML = `<div class="grp lbl">Permissions for this chat</div><button type="button" class="opt perm" aria-pressed="true" disabled><span class="nm">Bypass permissions<small>${esc(acpWarning(tab))}</small></span>${ICONS.tick}</button><div class="hint">Ask, Accept and Plan come back for a CLI only after we have tested that it really asks.</div>`;
-      openPopover(pop, anchor);
-      return;
-    }
-    pop.innerHTML = `<div class="grp lbl">Permissions for this chat</div>${PERMISSIONS.map(([id, label, description]) => `<button type="button" class="opt perm" data-permission-mode="${id}" aria-pressed="${String(mode === id)}" ${action?.status === "running" ? "disabled" : ""}><span class="nm">${esc(label)}<small>${esc(description(name, cli))}</small></span>${ICONS.tick}</button>`).join("")}${action?.status === "failed" ? `<p class="hint" data-permission-status style="color:var(--danger-text)">${esc(action.message)}</p>` : ""}<div class="hint">A tool that still needs you shows up above the message box, and in Needs you.</div>`;
-    openPopover(pop, anchor);
-    pop.querySelectorAll("[data-permission-mode]").forEach((button) => button.addEventListener("click", () => {
-      const next = button.dataset.permissionMode;
-      if (next === mode) { setLayer(pop, false); return; }
-      const apply = () => {
-        const requestId = newRequestId();
-        if (!send({ type: "setPermissionMode", tabId: tab.id, mode: next, requestId, ...(next === "bypass" ? { confirm: true } : {}) })) return;
-        pendingPermissionAction.set(tab.id, requestId);
-        renderPermissionButton(tab);
-      };
-      setLayer(pop, false);
-      if (next === "bypass") confirmAction({ title: `Bypass permissions in ${tab.name}?`, body: `${name} will edit files and run commands in ${tab.folder} without asking you first, and launch writable seats without asking. This changes ${name} only: each crew seat keeps the access its crew gives it. You can switch back at any time.`, ok: "Allow bypass", danger: true }, apply, $("permBtn"));
-      else apply();
-    }));
   }
 
   // ---------- full render ----------

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import http from "node:http";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { BASE_ORIGIN, serverStderr, removeTree, root, request, openWs, nextMessages } from "./http-helpers.ts";
+const UPLOAD_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pHUAAAAASUVORK5CYII=", "base64");
 
 test("GET /api/avatar still serves a historical image from avatars, and POST /api/avatar is retired and writes nothing", async () => {
   const image = Buffer.from("historical avatar bytes");
@@ -88,7 +89,7 @@ test("POST uploads refuse a scratch directory junctioned outside the data root",
   const image = await withJunction(join(dataDir, "scratch"), outsideForImage, () =>
     request({ method: "POST", path: "/api/paste-image", headers: {
       Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": "junction_image_upload",
-    }, body: "outside image" }));
+    }, body: UPLOAD_PNG }));
   assert.ok(image.response.status >= 400 && image.response.status < 500, `paste-image refused junction target, received ${image.response.status}`);
   assert.deepEqual(image.outsideFiles, [], "paste-image must not write through scratch junction");
 
@@ -137,12 +138,12 @@ test("POST /api/paste-file enforces id, extension, name traversal and size, then
 
 test("GET /api/paste-image returns an uploaded image and rejects paths outside scratch", async () => {
   const uploaded = await request({ method: "POST", path: "/api/paste-image",
-    headers: { Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": "upload_transcript" }, body: "transcript image" });
+    headers: { Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": "upload_transcript" }, body: UPLOAD_PNG });
   assert.equal(uploaded.status, 200);
   const saved = JSON.parse(uploaded.body).path;
   const image = await request({ path: `/api/paste-image?path=${encodeURIComponent(saved)}`, headers: { Origin: BASE_ORIGIN } });
   assert.equal(image.status, 200, `generated scratch image path matched ${saved}`);
-  assert.equal(image.body, "transcript image", "GET returned the exact uploaded bytes");
+  assert.deepEqual(image.bodyBytes, UPLOAD_PNG, "GET returned the exact uploaded bytes");
   const outside = await request({ path: `/api/paste-image?path=${encodeURIComponent(join(root, "outside.png"))}`, headers: { Origin: BASE_ORIGIN } });
   assert.equal(outside.status, 403, `outside path was rejected: ${outside.status}`);
 });
@@ -185,7 +186,7 @@ test("POST /api/paste-image refuses an oversized body (413) and keeps its reques
 });
 
 test("uploads refused for a bad Host or Origin leave no status in state, and cannot overwrite a real upload's status", async () => {
-  const ok = await request({ method: "POST", path: "/api/paste-image", headers: { Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": "real_upload_kept" }, body: Buffer.from("real") });
+  const ok = await request({ method: "POST", path: "/api/paste-image", headers: { Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": "real_upload_kept" }, body: UPLOAD_PNG });
   assert.equal(ok.status, 200);
   for (let index = 0; index < 40; index++) {
     const refused = await request({ method: "POST", path: "/api/paste-image", headers: { Host: "evil.example", Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": `refused_host_${index}` }, body: "x" });

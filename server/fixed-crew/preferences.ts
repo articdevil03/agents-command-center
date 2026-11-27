@@ -1,3 +1,4 @@
+import { assertModelEligible } from "./model-eligibility.ts";
 import { isObject } from "../config-files.ts";
 import { autoFillPreferences, freshPreferences, validatePreference, type AssignmentCatalogue, type CrewPreferences } from "./assignment.ts";
 import { FIXED_CREW, type Assignment, type FixedSlot } from "./roster.ts";
@@ -70,7 +71,11 @@ export function creationCrew(choices: unknown = {}, auto: unknown = false, catal
   exactKeys(choices, FIXED_CREW.map((seat) => seat.slot));
   if (typeof auto !== "boolean") throw new Error("autoAssign must be true or false");
   let next = freshFixedCrew();
-  for (const [slot, assignment] of Object.entries(choices)) next = setCrewAssignment(next, slot, assignment);
+  for (const [slot, assignment] of Object.entries(choices)) {
+    next = setCrewAssignment(next, slot, assignment);
+    const selected = next.preferences[slot as FixedSlot].assignment;
+    if (selected) assertModelEligible(selected.cli, selected.model, slot as FixedSlot, catalogue);
+  }
   return auto ? fillCrew(next, catalogue) : next;
 }
 export function assignments(fixed: FixedCrew): Assignment[] {

@@ -1,3 +1,4 @@
+import { modelEligibility, recommendationModel, resolveModel, sameModelTier, type ModelCapabilities } from "./model-eligibility.ts";
 import { openCodeEfforts, type OpenCodeModelInfo } from "../settings/opencode/models.ts";
 import { cliCaps, isAcpCli, isObj } from "../process-types.ts";
 import { isSafeShape } from "../config-files.ts";
@@ -6,7 +7,7 @@ import { DEFAULT_WORKER_MODELS, FIXED_CREW, type Assignment, type FixedSeat, typ
 
 export type Preference = { assignment: Assignment | null; source: "auto" | "user" };
 export type CrewPreferences = Record<FixedSlot, Preference>;
-export type CliInventory = Pick<CliCap, "id" | "installed" | "models" | "efforts" | "advisor">;
+export type CliInventory = Pick<CliCap, "id" | "installed" | "models" | "efforts" | "advisor"> & { modelInfo?: readonly { value: string; capabilities?: ModelCapabilities }[] };
 export type ModelIdentity = { value: string; displayName: string };
 export interface AssignmentCatalogue {
   clis: readonly CliInventory[];
@@ -115,11 +116,17 @@ export function autoFillPreferences(preferences: Partial<CrewPreferences>, catal
     .sort((a, b) => cliOrder(a.id) - cliOrder(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   function workerModels(seat: Readonly<FixedSeat>, cli: CliInventory): string[] {
-    const models = modelChoices(cli, catalogue).filter((model) => !/fable/i.test(model));
+    const models = modelChoices(cli, catalogue).filter((model) => recommendationModel(model)
+      && modelEligibility(cli.id, model, seat, catalogue).status !== "known-incompatible");
     const defaults = firstRun && cli.id === "opencode" && seat.slot === "leader" ? FIRST_RUN_OPENCODE_MODELS : DEFAULT_WORKER_MODELS[cli.id] ?? [];
-    const model = models.includes(seat.preferred.model) ? seat.preferred.model
-      : defaults.find((candidate) => models.includes(candidate)) ?? models[0];
-    return model ? [model, ...models.filter((candidate) => candidate !== model)] : [];
+    const candidates = firstRun && cli.id === "opencode" && seat.slot === "leader" ? [...defaults, seat.preferred.model] : [seat.preferred.model, ...defaults];
+    const ordered = candidates.flatMap((candidate) => {
+      const resolved = resolveModel(candidate, models); return resolved ? [resolved] : [];
+    });
+    const reference = seat.preferred.cli === cli.id ? seat.preferred.model : DEFAULT_WORKER_MODELS[cli.id]?.[0];
+    const sameTier = reference ? models.filter((model) => sameModelTier(model, reference))
+      : cli.id === "opencode" || isAcpCli(cli.id) ? models : [];
+    return [...new Set([...ordered, ...sameTier])];
   }
 
   function singleAssignment(seat: Readonly<FixedSeat>, cli: CliInventory, model = workerModels(seat, cli)[0]): Assignment | null {

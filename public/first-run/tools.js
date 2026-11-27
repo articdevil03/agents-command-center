@@ -50,6 +50,18 @@
     // Who may lead: the Ready built-in tools, then the saved ACP tools the server allows. The default is the first Ready built-in.
     const choices = () => [...readyClis(), ...other.kinds()];
     const leader = () => (choices().includes(draft.leader) ? draft.leader : readyClis()[0] ?? "");
+    // Pack B, B7: the server's setup facts per tool (settings.tools[kind].setup, acpClis[].setup) and the global Crew only default a new tab inherits.
+    const setupOf = (kind) => page.state?.settings?.tools?.[kind]?.setup ?? (page.state?.acpClis ?? []).find((item) => item?.kind === kind)?.setup ?? null;
+    const crewOnlyOn = () => page.state?.workflowGates?.defaults?.["crew-only"] !== false;
+    const crewBlocked = (kind) => Boolean(kind) && setupOf(kind)?.enforcedLeader === false && crewOnlyOn();
+    function crewNoteHtml(kind) {
+      const setup = setupOf(kind), name = esc(page.cliLabel(kind));
+      if (!kind || setup?.enforcedLeader !== false) return "";
+      if (!crewOnlyOn()) return `<p class="frun-crew off" role="note">Crew only is OFF, so ${name} can lead. The Leader may then do work itself instead of handing it to the crew.</p>`;
+      return `<div class="frun-crew" role="note" data-frun-crew="${esc(kind)}"><b>${name} cannot lead while Crew only is ON.</b><p>Crew only makes the Leader hand all work to the crew. Command Center cannot hold ${name} to that yet, so setup stops here.</p>`
+        + `<p>Choose one: pick another tool${choices().length > 1 ? " above" : ""}, or switch Crew only OFF in Settings, Gates, and come back.</p><div class="frun-crew-acts"><button type="button" class="btn sm" data-frun-gates data-focus-key="frun-gates">Open Settings</button></div>`
+        + `${setup.reason ? `<small>${esc(setup.reason)}</small>` : ""}</div>`;
+    }
 
     function summary() {
       if (running(refreshKey)) return "Looking for AI tools on this computer…";
@@ -148,17 +160,17 @@
     }
     // A catalog tool chosen to lead is "Not tested yet" until the server says it was tested (its saved entry's tested flag).
     const untested = (kind) => { const item = other.find(kind); return Boolean(item) && catalog.ownedConnections().has(item.id) && item.tested !== true; };
-    const leaderKey = () => JSON.stringify([choices().map((kind) => [kind, page.cliLabel(kind), untested(kind)]), leader()]);
+    const leaderKey = () => JSON.stringify([choices().map((kind) => [kind, page.cliLabel(kind), untested(kind), setupOf(kind)?.enforcedLeader]), leader(), crewOnlyOn()]);
     function leaderHtml() {
       const ready = readyClis(), all = choices(), chosen = leader();
-      if (!other.kinds().length && ready.length < 2) return ready.length ? `<p class="frun-note">${esc(page.cliLabel(chosen))} will be your leader. ${LEADER_NOTE}</p>` : `<p class="frun-note">${LEADER_NOTE}</p>`;
+      if (!other.kinds().length && ready.length < 2) return (ready.length ? `<p class="frun-note">${esc(page.cliLabel(chosen))} will be your leader. ${LEADER_NOTE}</p>` : `<p class="frun-note">${LEADER_NOTE}</p>`);
       // An added tool says Full access on its choice, before the acknowledgement asks for it.
-      const options = all.map((kind) => `<label class="frun-opt"><input type="radio" name="frunLeader" value="${esc(kind)}" data-focus-key="frun-leader-${esc(kind)}"${kind === chosen ? " checked" : ""}>${other.find(kind) ? page.logo(kind, 12, 3) : page.logo(kind, 14, 0)}<span>${esc(page.cliLabel(kind))}</span>${other.find(kind) ? '<small class="frun-tag">Full access</small>' : ""}${untested(kind) ? '<small class="frun-tag frun-untested">Not tested yet</small>' : ""}</label>`).join("");
+      const options = all.map((kind) => `<label class="frun-opt"><input type="radio" name="frunLeader" value="${esc(kind)}" data-focus-key="frun-leader-${esc(kind)}"${kind === chosen ? " checked" : ""}>${other.find(kind) ? page.logo(kind, 12, 3) : page.logo(kind, 14, 0)}<span>${esc(page.cliLabel(kind))}</span>${other.find(kind) ? '<small class="frun-tag">Full access</small>' : ""}${untested(kind) ? '<small class="frun-tag frun-untested">Not tested yet</small>' : ""}${setupOf(kind)?.enforcedLeader === false ? '<small class="frun-tag frun-untested">Crew only: not held</small>' : ""}</label>`).join("");
       // Shown for the chosen tool only; a radio click changes no markup here (view.js shows or hides it), so focus stays on the radio.
       const note = all.some(untested) ? `<small class="frun-untested-note" id="frunUntested"${untested(chosen) ? "" : " hidden"}>${UNTESTED}</small>` : "";
       return `<fieldset class="frun-leader"><legend class="lbl">Which tool leads?</legend><div class="frun-opts">${options}</div>${note}<small>${LEADER_NOTE}</small></fieldset>`;
     }
-    return { statusOf, readyClis, leader, summary, rowsHtml: (query) => leadRows(query).map(rowHtml).join(""), providersHtml, liveText, leaderKey, leaderHtml, untested, guideInfo: (id) => (builtIn(id) ? help.tools[id] : catalog.guideInfo(id)) };
+    return { statusOf, readyClis, leader, crewBlocked, crewNoteHtml, summary, rowsHtml: (query) => leadRows(query).map(rowHtml).join(""), providersHtml, liveText, leaderKey, leaderHtml, untested, guideInfo: (id) => (builtIn(id) ? help.tools[id] : catalog.guideInfo(id)) };
   }
   window.CC_FIRST_RUN_TOOLS = Object.freeze({ create, sentence });
 })();

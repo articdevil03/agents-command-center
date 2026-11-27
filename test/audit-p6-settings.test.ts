@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -13,16 +14,17 @@ import { MemoryCredentialStore } from "../server/settings/cli-key-store.ts";
 const root = fs.mkdtempSync(join(tmpdir(), "cc-p6-settings-"));
 const dirs: string[] = [];
 const files: string[] = [];
-function directory(name: string) { const path = join(root, name); fs.mkdirSync(path); dirs.push(path); return path; }
-const importData = directory("module-data");
-const previous = process.env.CC_DATA_DIR;
-process.env.CC_DATA_DIR = importData;
-const { SettingsService } = await import("../server/settings/service.ts");
-if (previous === undefined) delete process.env.CC_DATA_DIR; else process.env.CC_DATA_DIR = previous;
 after(() => {
   for (const path of files) if (fs.existsSync(path)) { assert.equal(fs.lstatSync(path).isSymbolicLink(), false); fs.unlinkSync(path); }
   for (const path of [...dirs].reverse().concat(root)) { assert.equal(fs.lstatSync(path).isSymbolicLink(), false); fs.rmdirSync(path); }
 });
+function directory(name: string) { const path = join(root, name); fs.mkdirSync(path); dirs.push(path); return path; }
+const importData = directory("module-data");
+const previous = process.env.CC_DATA_DIR;
+process.env.CC_DATA_DIR = importData;
+
+const { SettingsService } = await import("../server/settings/service.ts");
+if (previous === undefined) delete process.env.CC_DATA_DIR; else process.env.CC_DATA_DIR = previous;
 let sequence = 0;
 function setup(saved = false) {
   const vault = directory(`vault-${++sequence}`), dataRoot = directory(`data-${sequence}`), home = directory(`home-${sequence}`);

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { actionClient } from "./action-client.ts";
 import { loadFixed, fixedGateServer, connect, waitFor } from "./round2-helpers.ts";
 import { loadLeaderHarness } from "./round2-leader-harness.ts";
+import { scratchDir } from "./temp-root.ts";
 
 
 async function permissionCompletions(server: any, ws: any, count: number, client: any) {
@@ -49,7 +50,7 @@ test("final2 folder Save stays Done after 1001 real permission completions and s
   const server = await loadFixed({ skipHealth: true }), ws = connect(server), client = actionClient();
   client.setState(server.stateMessage());
   client.pendingSettingsActions.set("folder-save", "completed_folder");
-  ws.message({ type: "setDefaultProjectFolder", requestId: "completed_folder", folder: server.testRoot });
+  ws.message({ type: "setDefaultProjectFolder", requestId: "completed_folder", folder: scratchDir() });
   await waitFor(() => ws.messages.some((message: any) => message.type === "actionResult" && message.requestId === "completed_folder"), "folder completed");
   client.onMessage(ws.messages.find((message: any) => message.type === "actionResult" && message.requestId === "completed_folder"));
   client.pendingSettingsActions.set("vault-save", "completed_vault");

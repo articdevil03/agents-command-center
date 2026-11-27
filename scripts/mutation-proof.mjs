@@ -1,4 +1,23 @@
+import { packBMutations, packBRepoint } from "./mutations/pack-b.mjs";
+import { memoryMutations } from "./mutations/memory.mjs";
+import { packA3Mutations, packA3QaMutations, packA3Round2Mutations, packA3FinalFixMutations, packA3Repoint } from "./mutations/pack-a3.mjs";
+import { packA2Mutations } from "./mutations/pack-a2.mjs";
+import { packAFix16Mutations } from "./mutations/pack-a-fix16.mjs";
+import { packAFix15Mutations, packAFix15Repoint } from "./mutations/pack-a-fix15.mjs";
+import { packAFix14Mutations, packAFix14Repoint } from "./mutations/pack-a-fix14.mjs";
+import { packAFix13Mutations, packAFix13Repoint } from "./mutations/pack-a-fix13.mjs";
+import { packAFix1Repoints } from "./mutations/pack-a-fix1.mjs";
 import { isMain } from "./is-main.mjs";
+import { tempLeakMutations } from "./mutations/temp-leak.mjs";
+import { packASchemaGatesMutations } from "./mutations/pack-a-schema-gates.mjs";
+import { packARuntimeUiMutations } from "./mutations/pack-a-runtime-ui.mjs";
+import { packAFix4Mutations } from "./mutations/pack-a-fix4.mjs";
+import { packAFix6Mutations, packAFix6Repoint } from "./mutations/pack-a-fix6.mjs";
+import { packAFix9Mutations, packAFix9Repoint } from "./mutations/pack-a-fix9.mjs";
+import { packAFix12Mutations, packAFix12Repoint } from "./mutations/pack-a-fix12.mjs";
+import { packAFix11Mutations } from "./mutations/pack-a-fix11.mjs";
+import { packAFix10Mutations, packAFix10Repoint } from "./mutations/pack-a-fix10.mjs";
+import { packAFix8Mutations, packAFix8Repoint } from "./mutations/pack-a-fix8.mjs";
 import { auditP9Mutations } from "./mutations/audit-p9.mjs";
 import { auditP8Mutations } from "./mutations/audit-p8.mjs";
 import { auditP7Mutations } from "./mutations/audit-p7.mjs";
@@ -55,7 +74,7 @@ import { pack27AdvisorMutations } from "./mutations/pack27-advisor.mjs";
 export const hasDesignFolder = (repoRoot) => existsSync(join(repoRoot, "design"));
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 // Everything the disposable copy holds. build holds the icon source test/icon.test.ts reads; never copy design/ wholesale (large untracked art).
-export const COPIED_PATHS = ["server", "public", "config", "test", "scripts", "electron", "README.md", "PROTOCOL.md", "package.json", ".gitignore", "design/simple/mutate.py", "build"]
+export const COPIED_PATHS = ["server", "public", "config", "test", "scripts", "electron", "README.md", "PROTOCOL.md", "docs/protocol", "package.json", ".gitignore", "design/simple/mutate.py", "build"]
   .filter((name) => !name.startsWith("design/") || hasDesignFolder(REPO_ROOT));
 
 // The sweep's disposable copy lives in the repo root under this prefix (gitignored through ".cc-test-*/"); a sweep that stopped early
@@ -122,6 +141,26 @@ export function removeWithRetry(path, attempts = 41, delayMs = 250) {
 }
 
 export const mutations = [
+  ...packBMutations,
+  ...memoryMutations,
+  ...packA2Mutations,
+  ...packA3Mutations,
+  ...packA3QaMutations,
+  ...packA3Round2Mutations,
+  ...packA3FinalFixMutations,
+  ...packASchemaGatesMutations,
+  ...packARuntimeUiMutations,
+  ...packAFix4Mutations,
+  ...packAFix6Mutations,
+  ...packAFix8Mutations,
+  ...packAFix9Mutations,
+  ...packAFix10Mutations,
+  ...packAFix11Mutations,
+  ...packAFix12Mutations,
+  ...packAFix13Mutations,
+  ...packAFix14Mutations,
+  ...packAFix15Mutations,
+  ...packAFix16Mutations,
   ...auditP9Mutations,
   ...auditP8Mutations,
   ...auditP7Mutations,
@@ -153,6 +192,7 @@ export const mutations = [
   ...testsServerPacksMutations,
   ...testsToolingMutations,
   ...toolingMutations,
+  ...tempLeakMutations,
   ...pack27AdvisorMutations,
   ...pack28ClosingNoticeMutations,
   ...pack29ScanMutations,
@@ -178,7 +218,7 @@ export const mutations = [
   ...pack29OpenCodeKeyMutations,
   ...pack29OpenCodeUiMutations,
   ...pack29OpenCodeModelsMutations,
-];
+].map((row) => packAFix15Repoint(packAFix14Repoint(packAFix13Repoint(packAFix12Repoint(packAFix10Repoint(packAFix9Repoint(packAFix8Repoint(packAFix6Repoint(packAFix1Repoints[row[0]] ?? row))))))))).map(packA3Repoint).map(packBRepoint);
 
 // Behaviour a mutation exists for but that no test at HEAD would fail on yet. Each entry is [name, file, from, to, why no test]. The sweep does not
 // run them (it would report "mutation survived"); test/tooling-catalogue.test.ts still requires every target to exist once, so they cannot go stale. Move an

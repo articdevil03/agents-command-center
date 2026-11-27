@@ -35,7 +35,8 @@ test("D: a background job finishing makes Claude answer by itself: that reply st
 test("D: while Claude answers by itself the tab is busy everywhere: a chat message is refused as busy (the page queues it), a steer is refused, a folder change is refused, and Stop saves what was said", { timeout: 60_000 }, async () => {
   await withServer({}, async (server, c) => {
     const tab = tabOf("claude", 12);
-    await c.start(tab, JSON.stringify([{ say: "First." }, { followUp: [{ say: "part A " }, { wait: 3000 }, { say: "part B" }], after: 200 }]));
+    // The follow-up waits long enough that a loaded full suite cannot let it finish by itself before the Stop below (it was 3000 ms and raced under load); Stop ends it at once.
+    await c.start(tab, JSON.stringify([{ say: "First." }, { followUp: [{ say: "part A " }, { wait: 40000 }, { say: "part B" }], after: 200 }]));
     await c.wait(() => c.done(tab) === 1, "the asked reply ends");
     await c.wait(() => c.streamed(tab).includes("part A"), "the follow-up streams");
     assert.equal(c.tabState(tab).derived.leaderTurnActive, true);
@@ -52,7 +53,7 @@ test("D: while Claude answers by itself the tab is busy everywhere: a chat messa
     // Stop: what was said is kept, marked, the tab is free.
     c.send({ type: "stopAll" });
     await c.wait(() => c.failed(tab) >= 1, "Stop reports");
-    await sleep(150);
+    await c.wait(() => !c.tabState(tab).derived.leaderTurnActive, "terminal idle state");
     assert.equal(c.tabState(tab).derived.leaderTurnActive, false, "the tab is free");
     assert.ok(c.answers(tab).some((row) => row.role === "assistant" && row.text.startsWith("part A") && row.text.includes("(Stopped before it finished.)")), "the part said is kept, marked as cut short");
     await c.start(tab, JSON.stringify([{ say: "After the stop." }]));
@@ -68,7 +69,7 @@ test("D: Claude dying during its own follow-up ends that reply with the error sa
     await c.wait(() => c.streamed(tab).includes("half an answer"), "the follow-up streams");
     server.child.send("end-query");
     await c.wait(() => c.failed(tab) >= 1, "the death reports");
-    await sleep(150);
+    await c.wait(() => !c.tabState(tab).derived.leaderTurnActive, "terminal idle state");
     assert.equal(c.tabState(tab).derived.leaderTurnActive, false, "the tab is free again");
     assert.ok(c.answers(tab).some((row) => row.role === "assistant" && row.text.startsWith("half an answer")), "what it said is saved with the error");
     // A follow-up that only runs a tool (no text): its step shows, it settles with one chatDone, and nothing is saved for it.

@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, J, withPage, skipped, click, setValue, deliver, deliverState, delay, press, type Page } from "./pack18-editor-harness.ts";
@@ -56,7 +57,7 @@ test("W1b: with no or unusable server positions Settings says Crew and models un
     await openSettings(ev, waitFor);
     const scan = () => ev(`(()=>{const set=document.querySelector("#setModal");return {fixed:set.querySelectorAll("[data-fc-tab]").length,rows:set.querySelectorAll("[data-fc-row]").length,crewIds:document.querySelectorAll("#s-crew").length,message:set.querySelector("#s-crew [data-crew-unavailable]")?.textContent??null,
       old:set.querySelectorAll("[data-setup-editor],[data-se-row],[data-settings-model],[data-settings-advisor]").length+document.querySelectorAll("#setFoot,#setLive").length,sections:[...set.querySelectorAll(".settings-section")].map((s)=>s.dataset.section)}})()`);
-    const SECTIONS = ["crew", "tools", "acp", "github", "vault", "folders", "skills", "appearance", "behaviour"];
+    const SECTIONS = ["crew", "gates", "workrules", "memory", "tools", "acp", "github", "vault", "folders", "skills", "appearance", "behaviour"];
     const ready = await scan();
     assert.deepEqual(ready, { fixed: 1, rows: 18, crewIds: 1, message: null, old: 0, sections: SECTIONS }, "control: with the server's 18 positions one fixed section is mounted and no unavailable message");
     const broken: [string, string][] = [

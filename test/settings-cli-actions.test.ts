@@ -1,3 +1,4 @@
+import "./pack29-first-run.setup.ts";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -18,6 +19,8 @@ test("Settings inventory uses injected CLI results and only the temporary HOME a
     mkdirSync(join(h.home, ".codex", "skills", "openai-docs"), { recursive: true });
     mkdirSync(join(h.home, ".config", "opencode", "skills", "web-search"), { recursive: true });
     mkdirSync(join(h.home, ".gemini"), { recursive: true });
+    for (const [base, name] of [[".claude/skills", "imagegen"], [".codex/skills", "openai-docs"], [".config/opencode/skills", "web-search"]])
+      writeFileSync(join(h.home, base, name, "SKILL.md"), "test skill");
     writeFileSync(join(h.home, ".claude", "CLAUDE.md"), "test");
     writeFileSync(join(h.home, ".codex", "AGENTS.md"), "test");
     writeFileSync(join(h.project, "CLAUDE.md"), "project claude");

@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
@@ -175,7 +176,8 @@ test("Saves of different tabs run side by side and only record the revision afte
   }
   assert.ok(ws.messages.some((message: any) => message.type === "saved" && message.tabId === "alpha-dev"));
   assert.ok(ws.messages.some((message: any) => message.type === "saved" && message.tabId === "beta-dev"));
-  assert.ok(server.chats.some((entry: any) => entry.tabId === "alpha-dev" && entry.text.replaceAll("\\", "/").includes(`${workspaces.projects[0].tabs[0].folder.replaceAll("\\", "/")}/.command-center/alpha-dev/RESUME.md`)));
+  assert.ok(server.chats.some((entry: any) => entry.tabId === "alpha-dev" && entry.text.includes("CONTENT ONLY through submit_handover")));
+  assert.equal(ws.messages.find((message: any) => message.type === "saved" && message.tabId === "alpha-dev").receipt.local.path, path.join(workspaces.projects[0].tabs[0].folder, ".command-center/alpha-dev/RESUME.md"));
 });
 
 test("Save broadcasts activeWork true when it starts on an idle tab and false when it ends, so the close warning is never stale", async () => {

@@ -32,6 +32,9 @@
     const savedState = text("#sline [data-saved-state]");
     check("session row hides unmeasured or invalid context and shows a clamped one-decimal meter and saved time", hiddenContext && context25.endsWith("25.0% of 1k (estimate from the last turn)") && context100.endsWith("100.0% of 1k (estimate from the last turn)") && invalidContextHidden && /^Not saved since \d{1,2}:\d{2}$/.test(savedState), { unmeasured, hiddenContext, context25, context100, invalidReading, invalidContextHidden, savedState, sourceAt: at });
 
+    const saveReady = structuredClone(window.__latestState), previousSave = tabOf("alpha-dev", saveReady).save;
+    tabOf("alpha-dev", saveReady).save = { eligible: true, state: "ready", reason: null };
+    window.__ccDeliver({ ...saveReady, type: "state" });
     window.__ccSaveDeferred = true;
     requireElement('#sline [data-session-action="save"]').click();
     const saveRequest = window.__sent.filter((message) => message.type === "save").at(-1);
@@ -44,6 +47,7 @@
     const saveFailure = $("toast").textContent === "Save failed in the harness" && saveFailureVisible && !requireElement('#sline [data-session-action="save"]').disabled && text("#sline [data-saved-state]") === "Save failed";
     check("Save sends the tab, shows progress, handles success, and reports the matching error", saveRequest?.tabId === "alpha-dev" && progressShown && saveSuccess && saveFailure, { saveRequest, progressShown, saveSuccess, saveFailure, saveFailureVisible, errorToast: $("toast").textContent, errorMetadataExpected: { action: "save", tabId: "alpha-dev" } });
     window.__ccSaveError = false;
+    tabOf("alpha-dev", saveReady).save = previousSave; window.__ccDeliver({ ...saveReady, type: "state" });
 
     const sentBeforeClear = window.__sent.filter((message) => message.type === "clear").length;
     let confirmAnswer = false; const confirms = [];

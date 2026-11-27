@@ -1,3 +1,4 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -8,7 +9,6 @@ import { createCliCredentialStore, handleCliCredentialMessage } from "../electro
 import { IpcCredentialStore } from "../server/settings/cli-key-store.ts";
 import { catalogProfile } from "../server/settings/catalog-acp.ts";
 import { catalogTool } from "../server/settings/cli-catalog-validation.ts";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { scratchDir } from "./temp-root.ts";
 import { withPage, skipped, editorTestMs, J, click, deliverState } from "./pack18-editor-harness.ts";
 import { sentCount, sentSince } from "./pack29-onboarding-page.setup.ts";

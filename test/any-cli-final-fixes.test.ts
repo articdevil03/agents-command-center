@@ -49,7 +49,7 @@ test("OpenCode leader: a turn that started while the first one's window lookup w
   const events = { deltas: "", done: 0, usage: [] as any[], errors: [] as string[] };
   const leader = createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, temp, {
     onDelta: (text) => { events.deltas += text; }, onDone: () => { events.done++; }, onUsage: (u) => { events.usage.push(u); }, onError: (m) => { events.errors.push(m); },
-  }, {
+  }, { crewOnly: () => false, 
     bridge: { url: `http://127.0.0.1:${(bridge.address() as any).port}/mcp`, token: "bridge-token-0123456789abcdef0123456789abcdef" }, mode: "bypass", ask: async () => true, // a real token is 64 hex characters; streamed text is redacted against it
     spawnFn: (command, options) => spawn(process.execPath, [resolve("test/fake-opencode-server.mjs"), "--port", /--port (\d+)/.exec(command)![1]], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...options.env, FAKE_LEADER_LOG: logFile, FAKE_OPENCODE_PROVIDERS_DELAY_MS: "1500" } }),
   });
@@ -213,9 +213,9 @@ test("leader CLI children (Codex and OpenCode) are spawned without the app key i
   const events = { onDelta() {}, onDone() {}, onUsage() {}, onError() {} };
   try {
     try {
-      createCodexLeader({ model: "gpt-6-sol", effort: "low" }, ".", events as any, { tools: [], mode: "bypass", ask: async () => true, spawnFn: ((_command: string, options: any) => { seen.codex = options.env; throw new Error("stop after capturing the environment"); }) as any });
+      createCodexLeader({ model: "gpt-6-sol", effort: "low" }, ".", events as any, { crewOnly: () => false, tools: [], mode: "bypass", ask: async () => true, spawnFn: ((_command: string, options: any) => { seen.codex = options.env; throw new Error("stop after capturing the environment"); }) as any });
     } catch { /* the capture throws on purpose */ }
-    const opencode = createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, ".", events as any, {
+    const opencode = createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, ".", events as any, { crewOnly: () => false, 
       bridge: { url: "http://127.0.0.1:1/mcp", token: "t" }, mode: "bypass", ask: async () => true,
       spawnFn: ((_command: string, options: any) => { seen.opencode = options.env; throw new Error("stop after capturing the environment"); }) as any,
     });

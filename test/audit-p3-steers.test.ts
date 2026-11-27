@@ -5,23 +5,11 @@ import { PassThrough, Writable } from "node:stream";
 import { mkdtempSync, mkdirSync, readdirSync, lstatSync, unlinkSync, rmdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { disableFixtureCrewOnly, fixtureOwnerText as ownerText } from "./crew-only-fixture.ts";
 
 const root = mkdtempSync(join(tmpdir(), "cc-p3-steers-"));
 const previous = { data: process.env.CC_DATA_DIR, packaged: process.env.CC_TEST_FORCE_PACKAGED };
 process.env.CC_DATA_DIR = root; process.env.CC_TEST_FORCE_PACKAGED = "1";
-// Prove isolation before config.ts (which seeds files) is imported.
-const paths = await import("../server/config-files.ts");
-assert.equal(resolve(paths.dataRoot), resolve(root));
-const state = await import("../server/main/state.ts");
-const turns = await import("../server/main/leader-turn.ts");
-const sessions = await import("../server/main/leader-session.ts");
-const { SettingsService } = await import("../server/settings.ts");
-const { ChatStore } = await import("../server/chat-store.ts");
-const { RequestsStore } = await import("../server/requests.ts");
-const { readClientPrefs } = await import("../server/config.ts");
-const { createTaskStore } = await import("../server/fixed-crew/task-store.ts");
-const { fixedProject, fixedTab, fixedWorkspaces } = await import("./fixed-server-fixture.ts");
-
 after(() => {
   if (previous.data === undefined) delete process.env.CC_DATA_DIR; else process.env.CC_DATA_DIR = previous.data;
   if (previous.packaged === undefined) delete process.env.CC_TEST_FORCE_PACKAGED; else process.env.CC_TEST_FORCE_PACKAGED = previous.packaged;
@@ -36,6 +24,19 @@ after(() => {
   }
   for (const folder of folders.reverse()) { assert.deepEqual(readdirSync(folder), []); rmdirSync(folder); }
 });
+
+// Prove isolation before config.ts (which seeds files) is imported.
+const paths = await import("../server/config-files.ts");
+assert.equal(resolve(paths.dataRoot), resolve(root));
+const state = await import("../server/main/state.ts");
+const turns = await import("../server/main/leader-turn.ts");
+const sessions = await import("../server/main/leader-session.ts");
+const { SettingsService } = await import("../server/settings.ts");
+const { ChatStore } = await import("../server/chat-store.ts");
+const { RequestsStore } = await import("../server/requests.ts");
+const { readClientPrefs } = await import("../server/config.ts");
+const { createTaskStore } = await import("../server/fixed-crew/task-store.ts");
+const { fixedProject, fixedTab, fixedWorkspaces } = await import("./fixed-server-fixture.ts");
 const tick = () => new Promise<void>((ok) => setImmediate(ok));
 async function until(check: () => boolean, label: string) {
   for (let n = 0; n < 200; n++) { if (check()) return; await tick(); }
@@ -72,6 +73,7 @@ let fixtureNumber = 0;
 function fixture() {
   const folder = join(root, `case-${++fixtureNumber}`); mkdirSync(folder);
   const tab = fixedTab("steers", folder, { leader: { cli: "codex", model: "gpt-6-sol", effort: "low" } });
+  disableFixtureCrewOnly(folder, [tab.id]);
   const replies: any[] = [], peers: ReturnType<typeof codexPeer>[] = [];
   let failStart = false;
   const ws: any = { readyState: 1, bufferedAmount: 0, send: (raw: string) => replies.push(JSON.parse(raw)) };
@@ -92,7 +94,7 @@ function fixture() {
     const peer = codexPeer(); peers.push(peer); return peer.child;
   }) as any);
   const rows = () => state.chatStore.snapshot(tab.id).messages;
-  const sent = () => peers.flatMap((peer) => peer.starts.map((request) => request.params.input[0].text.split("Current message:\n").at(-1)));
+  const sent = () => peers.flatMap((peer) => peer.starts.map((request) => ownerText(request.params.input[0].text)));
   const queue = async () => {
     turns.acceptChat(ws, { tabId: tab.id, text: "original" });
     await until(() => peers[0]?.starts.length === 1, `initial turn reached the CLI: ${JSON.stringify(replies.filter((row) => row.type !== "state"))}`);
@@ -129,6 +131,10 @@ for (const reason of ["settings", "vault"]) test(`three handed-back steers survi
     assert.deepEqual(fx.sent(), ["original", "first", "second", "third"]);
     fx.peers[1].complete(); await tick();
     assert.equal(state.activeLeaderTurns.has(fx.tab.id), false);
+    for (const peer of fx.peers) for (const request of peer.starts) {
+      const prompt = request.params.input[0].text;
+      assert.equal(prompt.split("App crew assignments for this tab:").length - 1, 1, "app paragraph exactly once");
+    }
     assert.deepEqual(fx.rows().filter((row) => row.role === "user").map((row) => row.text), ["original", "first", "second", "third"]);
   } finally { await fx.close(); }
 });
@@ -138,7 +144,7 @@ for (const clear of [false, true]) test(`${clear ? "Clear" : "Stop"} cancels rem
   try {
     await fx.queue(); fx.replace();
     await until(() => fx.peers[1]?.starts.length === 1, "replacement started");
-    assert.deepEqual(state.lateSteers.get(fx.tab.id)?.map((row) => row.text), ["second", "third"], "queue survives until explicit cancellation");
+    assert.deepEqual(state.lateSteers.get(fx.tab.id)?.map((row) => ownerText(row.text)), ["second", "third"], "queue survives until explicit cancellation");
     sessions.stopLeaderSession(fx.tab.id, clear);
     if (clear) state.chatStore.clear(fx.tab.id);
     fx.peers[1].complete(); await tick();

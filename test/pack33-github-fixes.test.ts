@@ -1,10 +1,10 @@
+import { fixture, injectedRunner } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SettingsService } from "../server/settings/service.ts";
 import { parseGitHubAuthStatus } from "../server/settings/parse.ts";
 import { LoginOutput } from "../server/settings/cli-login-output.ts";
 import { loginEnv } from "../server/settings/cli-login-runner.ts";
-import { fixture, injectedRunner } from "./pack29-cli-install.setup.ts";
 import { loginFixture, start, until } from "./pack29-cli-login.setup.ts";
 
 const DEVICE = "https://github.com/login/device";

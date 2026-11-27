@@ -1,3 +1,4 @@
+import { modelEligibility, type ModelCapabilities } from "./fixed-crew/model-eligibility.ts";
 import { openCodeEfforts, type OpenCodeModelInfo } from "./settings/opencode/models.ts";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -94,14 +95,25 @@ export function isValidEffort(kind: SeatKind | AcpKind, effort: string, model = 
 export function defaultEffort(kind: SeatKind | AcpKind, _model = ""): string { if (kind === "opencode") return ""; if (isAcpKind(kind)) return ACP_DEFAULT; return EFFORT_OPTIONS[kind].includes("medium") ? "medium" : EFFORT_OPTIONS[kind][0]; }
 
 
-export type CliCap = { id: string; label: string; advisor: boolean; readOnlyEnforced: boolean; customModel: string | null; installed: boolean | null; models: string[] | null; efforts: string[] };
+export type CliCap = { id: string; label: string; advisor: boolean; readOnlyEnforced: boolean; customModel: string | null; installed: boolean | null; models: string[] | null; efforts: string[]; modelInfo?: { value: string; capabilities?: ModelCapabilities; eligibility?: ReturnType<typeof modelEligibility> }[] };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 // What the page shows for each CLI: the capability table (process.ts) plus whether it is installed and what it offers.
 export function buildClis(installed: (cli: SeatKind) => boolean | null, acp: AcpCli[]): CliCap[] {
   const builtIn = (Object.keys(CLI_CAPS) as SeatKind[]).map((id): CliCap => ({ ...CLI_CAPS[id], installed: installed(id), models: MODEL_OPTIONS[id] ? [...MODEL_OPTIONS[id]!] : null, efforts: [...EFFORT_OPTIONS[id]] }));
   const added = acp.map((cli): CliCap => ({ ...cliCaps(acpKindOf(cli))!, label: cli.name, installed: true, models: [ACP_DEFAULT], efforts: [ACP_DEFAULT] }));
-  return [...builtIn, ...added];
+  const clis = [...builtIn, ...added];
+  for (const cli of clis) {
+    cli.modelInfo = (cli.models ?? OPENCODE_MODEL_SUGGESTIONS).map((value) => {
+      const discovered = cli.id === "codex" ? OPENCODE_MODEL_INFO.find((item) => item.value === `opencode/${value}`)
+        : cli.id === "opencode" ? OPENCODE_MODEL_INFO.find((item) => item.value === value) : undefined;
+      return { value, ...(discovered?.capabilities ? { capabilities: discovered.capabilities } : {}) };
+    });
+  }
+  const catalogue = { clis, opencodeModelInfo: OPENCODE_MODEL_INFO };
+  for (const cli of clis) for (const info of cli.modelInfo ?? [])
+    info.eligibility = modelEligibility(cli.id, info.value, "leader", catalogue);
+  return clis;
 }
 
 // strict = a write: values must be in the live lists. A read only checks shape (see isSafeShape).

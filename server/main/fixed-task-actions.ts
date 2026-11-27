@@ -1,7 +1,9 @@
+import { DATA_FOLDERS } from "../data-layout.ts";
+import { gateOn } from "../workflow-gates/policy.ts";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fingerprint } from "../fixed-crew/task-revision.ts";
-import { assertTaskGate, type TaskAction } from "../fixed-crew/task-gates.ts";
+import { assertTaskGate, ownerApproved, type TaskAction } from "../fixed-crew/task-gates.ts";
 import { type Task } from "../fixed-crew/task-types.ts";
 import { type WorkerReport } from "../fixed-crew/task-reports.ts";
 import { assertFixedTaskLaunch, fixedRunLog, fixedRunStatus, fixedTreeEnd, isCurrentFixedLeader,
@@ -13,6 +15,10 @@ import { createGitOperations } from "../fixed-crew/git-operations.ts";
 import { runGitCommand, type GitCommandResult } from "../fixed-crew/git-process.ts";
 import { executionJournal, saveJournal } from "../fixed-crew/task-execution.ts";
 import { safeGitText } from "../fixed-crew/git-log.ts";
+import { commitSubject } from "./commit-subject.ts";
+import { firstScopeOf } from "../fixed-crew/first-scope.ts";
+import { shippingOffer, assertShippingDestination } from "../fixed-crew/task-shipping.ts";
+import { askApproval } from "./approvals.ts";
 
 export const fixedGitOperations = createGitOperations();
 export type GitBoundary = (folder: string, args: string[]) => string | Promise<string>;
@@ -23,8 +29,8 @@ export function setFixedGitBoundaryForTests(command: GitBoundary): void {
 }
 export function assertFixedTaskAction(task: Task, action: TaskAction, actor: FixedLeaderActor, revision: string, reservedExecutionId?: string): void {
   if (!isCurrentFixedLeader(actor)) throw new Error("Only the current leader may launch this action.");
-  if (task.tabId !== actor.tabId || task.revision.digest !== revision) throw new Error("The reviewed content changed. Run the required checks and review again.");
-  assertTaskGate(task, action, reservedExecutionId ? task.executions.find((e) => e.id === reservedExecutionId) : undefined);
+  if (task.tabId !== actor.tabId || gateOn(task.policySnapshot, "current-evidence") && task.revision.digest !== revision) throw new Error("The reviewed content changed. Run the required checks and review again.");
+  assertTaskGate(task, action, reservedExecutionId ? task.executions.find((e) => e.id === reservedExecutionId) : undefined, fixedTasks.hooks(task));
 }
 // The operation is a fixed argv, never a command string supplied by a model.
 // Arbitrary CLI commands remain outside Command Center's operation gate.
@@ -39,11 +45,31 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
   fixedGitOperations.assertOpen();
   const savedMode = effectiveMode(actor.tabId), liveMode = leader.getPermissionMode();
   const assignments = JSON.stringify(fixedCrewOf(tab));
+  // Disabling scope enforcement never supplies the owner's consent to a remote write.
+  const outsideScope = ["commit", "push"].includes(action.kind) && (!ownerApproved(task) || !task.plan.shipping.includes(action.kind as "commit" | "push") || action.kind === "push" && !task.plan.shippingDestination?.remote);
+  const consentOffer = outsideScope ? await shippingOffer(actor.tabId, folder, fixedGitOperations) : null;
+  if (action.kind === "push" && task.plan.shippingDestination?.remote && consentOffer) assertShippingDestination(task.plan.shippingDestination, consentOffer);
+  if (consentOffer && action.kind === "push" && !consentOffer.push) throw new Error(`Push refused. ${consentOffer.unavailable}.`);
+  if (outsideScope) {
+    const target = consentOffer?.destination;
+    const command = action.kind === "push"
+      ? `Approve push to ${target!.displayUrl}, remote ${target!.remote}, branch ${target!.destinationBranch} from ${target!.localBranch}?`
+      : `Approve commit to ${consentOffer!.branch ?? "detached HEAD"}?`;
+    if (!await askApproval(actor.tabId, { kind: "leader", instance: actor.instance }, "fixed-action", { command })) throw new Error("The owner denied this action.");
+    if (fixedTasks !== store || dataRoot !== root || tabLocation(actor.tabId)?.tab !== tab || tab.folder !== folder
+      || store.get(actor.tabId)?.recordRevision !== task.recordRevision || effectiveMode(actor.tabId) !== savedMode
+      || leader.getPermissionMode() !== liveMode || JSON.stringify(fixedCrewOf(tab)) !== assignments) throw new Error("The task or permission changed while approving shipping.");
+    if (action.kind === "commit") {
+      const now = await shippingOffer(actor.tabId, folder, fixedGitOperations);
+      if (now.destination?.repository !== consentOffer!.destination?.repository || now.branch !== consentOffer!.branch) throw new Error("The repository or commit branch changed. Ask the owner to approve again.");
+    }
+    assertFixedTaskAction(task, action, actor, fingerprint(folder, task.plan).digest, reservedExecutionId);
+  }
   const { execution, context } = reserveFixedExecution(actor, action, undefined, reservedExecutionId);
   const operation = fixedGitOperations.register(execution.id, actor.tabId, actor.instance);
   let expectedRevision = task.recordRevision + (reservedExecutionId ? 0 : 1);
   let lastResult: GitCommandResult | null = null, accepted = false, failure: unknown;
-  const logPath = join(root, "execution-logs", `${execution.id}.log`);
+  const logPath = join(root, DATA_FOLDERS.executionLogs, `${execution.id}.log`);
   let logReady = false, reconciliationRequired = false, stagingRecovered = false, pushRemote = "";
   function retainFinalizationBrake(): void {
     const journal = executionJournal(root, actor.tabId), old = journal.executions.find((e) => e.id === execution.id);
@@ -67,7 +93,7 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
     if (journal.activeExecutionId !== execution.id || !bound || bound.status !== "running" || bound.processEnded
       || bound.taskId !== task.id || bound.planVersion !== task.planVersion || bound.selectedSlot !== execution.selectedSlot
       || JSON.stringify(bound.assignment) !== JSON.stringify(execution.assignment)) throw new Error("The Git execution reservation changed.");
-    assertTaskGate(current, action, current.executions.find((e) => e.id === execution.id));
+    assertTaskGate(current, action, current.executions.find((e) => e.id === execution.id), fixedTasks.hooks(current));
     return current;
   }
   function fresh(): void {
@@ -134,7 +160,7 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
     assertFixedTaskLaunch(actor.tabId, "leader", context);
     expectedRevision++;
     authority();
-    mkdirSync(join(root, "execution-logs"), { recursive: true });
+    mkdirSync(join(root, DATA_FOLDERS.executionLogs), { recursive: true });
     writeFileSync(logPath, "", "utf8"); logReady = true;
     fixedRunLog(actor.tabId, execution.id, logPath);
     runRecords.set(execution.id, { tabId: actor.tabId, seatKey: `${actor.tabId}.leader`, status: "working", outcome: null, logPath });
@@ -146,16 +172,18 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
       const staged = (await run("diff", "--cached", "--name-only", "-z")).split("\0").filter(Boolean);
       if (staged.some((name) => owned.some((p) => name === p || name.startsWith(p + "/")))) throw new Error("Pack files already have staged changes. Separate them before the checkpoint.");
       const pending = await run("status", "--porcelain=v1", "-z", "--", ...owned);
-      if (!pending) throw new Error("There are no pack-owned changes to commit.");
+      const emptyCommit = action.kind === "commit" && !pending;
+      if (!pending && !emptyCommit) throw new Error("There are no pack-owned changes to commit.");
       fresh();
-      // --only leaves unrelated staged content out of the commit.
+      // --only leaves unrelated staged content out of the commit. Empty commits omit
+      // pathspecs so checkpoint-held deletions work too; the tree must stay identical.
       let commitStarted = false, commitResult: GitCommandResult | null = null;
       try {
-        await run("add", "--", ...owned);
+        if (!emptyCommit) await run("add", "--", ...owned);
         fresh();
         commitStarted = true;
         reconciliationRequired = true;
-        try { await run("commit", "--only", "-m", action.kind === "checkpoint" ? `checkpoint: ${task.plan.scope}` : task.plan.scope, "--", ...owned); }
+        try { await run("commit", ...(emptyCommit ? ["--allow-empty"] : []), "--only", "-m", commitSubject(task.plan.scope, action.kind as "checkpoint" | "commit", firstScopeOf(task)), "-m", action.kind === "checkpoint" ? "Unreviewed local checkpoint before fixes." : "Approved task work.", ...(emptyCommit ? [] : ["--", ...owned])); }
         finally { commitResult = lastResult; }
       } catch (error) {
         try {
@@ -176,10 +204,16 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
       }
       const hash = (await run("rev-parse", "HEAD")).trim();
       const committed = (await run("diff-tree", ...(before === null ? ["--root"] : []), "--no-commit-id", "--name-only", "-r", "-z", hash)).split("\0").filter(Boolean);
-      if (!/^[a-f0-9]{40,64}$/.test(hash) || hash === before || !committed.length
+      if (!/^[a-f0-9]{40,64}$/.test(hash) || hash === before || (!emptyCommit && !committed.length)
         || committed.some((name) => !owned.some((p) => name === p || name.startsWith(p + "/")))) throw new Error("Git did not verify a commit containing only pack-owned files.");
-      if (action.kind === "checkpoint" && (await run("log", "-1", "--format=%s")).replace(/\r?\n$/, "") !== `checkpoint: ${task.plan.scope}`) throw new Error("Git did not verify the checkpoint name.");
+      if (emptyCommit && (before === null || committed.length > 0
+        || (await run("rev-parse", `${hash}^{tree}`)).trim() !== (await run("rev-parse", `${before}^{tree}`)).trim()
+        || (await run("log", "-1", "--format=%s")).replace(/\r?\n$/, "") !== commitSubject(task.plan.scope, "commit", firstScopeOf(task))
+        || await run("status", "--porcelain=v1", "-z", "--", ...owned))) throw new Error("Git did not verify the empty shipping commit of the reviewed state.");
+      if (action.kind === "checkpoint" && (await run("log", "-1", "--format=%s")).replace(/\r?\n$/, "") !== commitSubject(task.plan.scope, "checkpoint", firstScopeOf(task))) throw new Error("Git did not verify the checkpoint name.");
     } else {
+      const approvedDestination = task.plan.shippingDestination?.remote ? task.plan.shippingDestination : consentOffer?.destination;
+      if (approvedDestination) assertShippingDestination(approvedDestination, await shippingOffer(actor.tabId, folder, fixedGitOperations));
       if (before === null) throw new Error("Create a checkpoint or commit in this app before pushing.");
       if (await run("status", "--porcelain=v1", "-z", "--", ...owned)) throw new Error("Commit the reviewed pack before pushing.");
       const branchRef = (await probe("symbolic-ref", "--quiet", "HEAD"))?.trim();
@@ -202,7 +236,9 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
       }
       if (!remote || remote.startsWith("-") || /[\s\x00-\x1f\x7f]/.test(remote) || !target.startsWith("refs/heads/")) throw new Error("Git did not identify a safe remote branch. Push was refused.");
       pushRemote = remote;
-      const url = (await run("remote", "get-url", "--push", "--", remote)).trim();
+      const urls = (await run("remote", "get-url", "--push", "--all", "--", remote)).trim().split(/\r?\n/).filter(Boolean);
+      if (urls.length !== 1) throw new Error("More than one push URL, or no push URL. Push refused.");
+      const url = urls[0];
       appendFileSync(logPath, `Push destination: ${remote} (${safeGitText(url)})\n`);
       const pushArgs = ["push", "--no-follow-tags", ...(firstPush ? ["-u"] : []), "--", remote, `${before}:${target}`];
       const count = (await run("rev-list", "--count", ...range)).trim();
@@ -220,6 +256,11 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
       }
       fresh();
       if ((await run("rev-parse", "HEAD")).trim() !== before) throw new Error("HEAD changed during the Git action. Push was refused.");
+      if (approvedDestination) {
+        const now = await shippingOffer(actor.tabId, folder, fixedGitOperations);
+        assertShippingDestination(approvedDestination, now);
+        if (now.destination!.remote !== remote || `refs/heads/${now.destination!.destinationBranch}` !== target) throw new Error("The push destination changed during discovery. The owner must approve a new plan revision.");
+      }
       await run(...pushArgs);
       // A SHA refspec has no local branch name, so -u alone cannot save tracking.
       if (firstPush) await run("branch", `--set-upstream-to=${remote}/${target.slice("refs/heads/".length)}`, "--", branch);
@@ -239,7 +280,7 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
     operation.terminal = true;
     let persisted = false;
     try {
-      if (!logReady) { mkdirSync(join(root, "execution-logs"), { recursive: true }); writeFileSync(logPath, "", "utf8"); }
+      if (!logReady) { mkdirSync(join(root, DATA_FOLDERS.executionLogs), { recursive: true }); writeFileSync(logPath, "", "utf8"); }
       // Authenticate the old execution without borrowing authority from a replacement Leader/store/task.
       if (fixedTasks !== store || dataRoot !== root) throw new Error("The old Git store is no longer installed; finalization is incomplete.");
       const current = store.get(actor.tabId), run = current?.executions.find((e) => e.id === execution.id);

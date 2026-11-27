@@ -21,12 +21,13 @@ const INVENTORY: Record<string, { count: number; paths: string[] }> = {
   "stopLeaderSession(message.tabId);": { count: 1, paths: ["changeFolder"] },
   "for (const tabId of leadersAndWaitingTurns()) stopLeaderSession(tabId);": { count: 2, paths: ["stopAll", "restart (shutdown)"] },
   "stopLeaderSession(tabId, true);": { count: 2, paths: ["clear", "undoClear"] },
-  "if (leaderNeedsVaultReplacement(tabId)) pendingHandoverReads.add(tabId);": { count: 1, paths: ["vaultChange"] },
   "if (leaderNeedsVaultReplacement(tabId)) stopLeaderSession(tabId, false, undefined, true);": { count: 1, paths: ["vaultChange"] },
+  "if (leaders.has(tabId) && !savingTabs.has(tabId) && memoryLeaderIsStale(tabId)) stopLeaderSession(tabId, false, undefined, true);": { count: 1, paths: ["memoryChange"] },
 };
 // removeTab ends the tab itself: ids are never handed out again, so nothing is left to give a leader.
 // The legacy-crew sites (useSetup, setSetup, roleChange, cliSwitch) were deleted with their handlers in run 13: the server answers those messages with a refusal (the in-session test below sends each one and checks the refusal and that the leader was left alone).
-const NOT_APPLICABLE = new Set(["removeTab"]);
+// memoryChange (the owner changed, deleted or switched off the notes the live Leader was shown) is walked in memory-context.test.ts and memory-cli.test.ts: the replaced Leader is handed the chat back like any new one.
+const NOT_APPLICABLE = new Set(["removeTab", "memoryChange"]);
 const COVERED = new Set(["restart", "restart (shutdown)", "every stopLeaderSession caller", "stopSeat", "stopAll", "changeFolder", "fixedLeaderChange", "deadLeader", "permissionModeFails", "clear", "undoClear", "vaultChange", "recoverLaunchSafety"]);
 
 // ---- the creation inventory: every place a leader is created or registered. A leader made anywhere else would skip `deliver`'s chat hand-back. ----
@@ -152,7 +153,7 @@ test("in-session paths: Stop on each CLI, Stop all, folder change, the legacy cr
       assert.ok(cleared.text.startsWith(READ_FIRST), "the handover is still read");
       assert.ok(!cleared.text.includes(HEAD) && !cleared.text.includes(earlier[0]!), "a cleared chat gives nothing back");
       assert.ok(cleared.text.endsWith("Current message:\nafter-clear"));
-      assert.ok(cleared.text.includes("If it is missing, continue without inventing prior work."), "with no chat the old wording stays");
+      assert.ok(cleared.text.includes("Continue without inventing prior work."), "with no chat it still says to continue without inventing prior work (G3 fix round 2: the conditional \"if it is missing\" wording is gone with the read instruction)");
       const again = await seed(h, TABS.claude, "undo");
       const undone = await turnAfter(h, TABS.claude, async () => {
         c.send({ type: "clear", tabId: TABS.claude }); await c.wait(() => c.messages.filter((m) => m.type === "chatCleared" && m.tabId === TABS.claude).length >= 2, "cleared again");

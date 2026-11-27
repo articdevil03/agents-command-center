@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 // Only built-ins are imported statically: the server child loads this file as a preload, so everything heavy is imported when first used.
@@ -10,6 +11,7 @@ if (process.env.CC_P26F_HOLD === "1" && /[\\/]server[\\/]index\.ts$/.test(proces
   const { setProcessTreeForTests, createTreeTracker } = await import("../server/leader-common.ts");
   const temp = join(process.env.CC_DATA_DIR!, "..");
   setProcessTreeForTests(createTreeTracker({
+    registryDir: () => join(temp, "data", "logs"),
     list: async () => {
       while (existsSync(join(temp, "hold-sweep"))) await new Promise((resolve) => setTimeout(resolve, 25));
       if (existsSync(join(temp, "unknown-tree"))) throw new Error("Injected unknown descendants");

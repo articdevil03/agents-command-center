@@ -50,7 +50,7 @@ function serverHarness({ connected = true, holdListen = false } = {}) {
     launchSafetyRecoveryStatus: () => ({ held: false }),
     createServer: () => http, WebSocketServer: class extends EventEmitter { close() {} },
     clients: new Set(), laggingClients: new Set(), folderActivity: { endAllOwn() {}, closeWatchers() {} },
-    fixedGitOperations: service(), leadersAndWaitingTurns: () => [],
+    fixedGitOperations: service(), clearPlannerReportTimers: () => {}, leadersAndWaitingTurns: () => [],
     drainWorkers: async () => true, closeWorkerAdmission: () => calls.push("admission-closed"),
     describeError: String,
   });

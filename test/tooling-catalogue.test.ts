@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -13,6 +14,18 @@ import { pack29OpenCodeUiMutations, pack29OpenCodeUiCatchMap } from "../scripts/
 import { pack29OpenCodeModelsMutations, pack29OpenCodeModelsCatchMap } from "../scripts/mutations/pack29-opencode-models.mjs";
 
 const root = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
+
+test("Pack A mutation targets are registered, unique and mapped to existing catching tests", { skip: process.env.CC_MUTATION_PROOF === "1" }, () => {
+  const rows = mutations.filter(([name]) => name.startsWith("ccpa-") || name.startsWith("ccpa2-") || name.startsWith("ccpa3-") || name.startsWith("ccpb-") || name.startsWith("ccmm-") || name.startsWith("cctl-"));
+  assert.equal(rows.length, 371 + 224 + 35, "the complete Pack A guard inventory (371), the 224 Memory manager guards (ccmm-) and the 35 temp-leak guards (cctl-) must be FOUND");
+  const map = JSON.parse(readFileSync(join(root, "scripts/mutations/catch-map.json"), "utf8"));
+  for (const row of rows) {
+    assert.deepEqual(targetProblems([row]), [], row[0]);
+    assert.equal(typeof map[row[0]], "string", `${row[0]}: catching file must be FOUND`);
+    assert.ok(existsSync(join(root, map[row[0]])), `${row[0]}: ${map[row[0]]} must exist`);
+  }
+  console.log("Pack A targets FOUND:", rows.map(([name]) => `${name} -> ${map[name]}`).join("\n"));
+});
 
 // A catalogue entry whose target text is gone aborts the sweep ("mutation target missing"), and one that matches twice may mutate the wrong
 // place the moment file order shifts. So every entry, in every file, must find its text exactly once, and a stale one fails here by name.

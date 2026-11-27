@@ -1,11 +1,11 @@
+import { scratchDir } from "./temp-root.ts";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { SettingsService } from "../server/settings/service.ts";
 import { installManagedRelease } from "../server/settings/opencode/install.ts";
 import { managedCli, managedRoot } from "../server/settings/opencode/paths.ts";
@@ -24,7 +24,7 @@ export async function fixture(t: TestContext, config: { bytes?: Buffer; rows?: a
   const spawned = t.mock.method(childProcess, "spawn", () => { throw new Error("FORBIDDEN real spawn"); });
   syncBuiltinESMExports();
   const fetched = t.mock.method(globalThis, "fetch", () => { throw new Error("FORBIDDEN network"); });
-  const root = mkdtempSync(join(tmpdir(), "cc-p34-")), data = join(root, "data"); mkdirSync(data);
+  const root = scratchDir("cc-p34-"), data = join(root, "data"); mkdirSync(data);
   const env = { LOCALAPPDATA: root, USERPROFILE: root, HOME: root, APPDATA: root, TEMP: root, TMP: root,
     PATH: "", CC_TEST_FAKE_CLI: "1", SystemRoot: process.env.SystemRoot };
   const bytes = config.bytes ?? zipBytes([{ name: "copilot.exe" }]), rows = config.rows ?? [release(bytes)];

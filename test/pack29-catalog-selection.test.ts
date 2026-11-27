@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { scratchDir, setEnv } from "./temp-root.ts";
 
 // A stale capability snapshot isolates the real setup assertion from the capability filter.
-const signature = "export function fixedCatalogue(): AssignmentCatalogue {";
+const signature = "export function fixedCatalogue(availability = true): AssignmentCatalogue {";
 let found = 0;
 const hook = registerHooks({ load(url, context, next) {
   const result = next(url, context);

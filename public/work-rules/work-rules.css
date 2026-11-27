@@ -1,0 +1,110 @@
+/* Work rules (Pack B, B6 and B7): the editor in Settings and the setup wizard, the Leader's rule-change card and the owner's PASS audit card.
+   Only the app's own tokens, controls (.card, .btn, .switch, .inp, .blk) and spacing, so light and dark both come from them. */
+
+/* ---- The editor ---- */
+.wr{min-width:0}
+.wr-scope{display:inline-flex;flex-wrap:wrap;gap:3px;padding:3px;border-radius:11px;background:var(--tb);margin:2px 0 10px;max-width:100%}
+.wr-scope [role="radio"]{padding:6px 12px;border-radius:8px;font-size:13px;font-weight:500;color:var(--text-2);min-width:0;overflow-wrap:anywhere;text-align:left;transition:background .15s,color .15s}
+.wr-scope [role="radio"]:hover{color:var(--text)}
+.wr-scope [role="radio"][aria-checked="true"]{background:var(--sf);color:var(--text);box-shadow:var(--card)}
+.wr-scope [role="radio"]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.wr-scopeline{margin:0 2px 10px;font-size:12.5px;color:var(--text-2);display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;overflow-wrap:anywhere}
+.wr-scopeline.own{color:var(--text)}
+.wr-note{margin:2px 2px 10px;font-size:12.5px;color:var(--text-3);overflow-wrap:anywhere}
+.wr-status{margin:0 2px 10px;font-size:12.5px;color:var(--text-2);overflow-wrap:anywhere}
+.wr-status:empty{display:none}
+.wr-status[data-tone="bad"]{color:var(--danger-text)}
+.wr-status[data-tone="ok"]{color:var(--working-text)}
+.wr-hold{margin:0 0 10px;flex-wrap:wrap}
+.wr-hold span{flex:1 1 260px}
+.wr-empty{margin:0;padding:18px 16px;border-radius:14px;background:var(--sf2);color:var(--text-2);font-size:13px;overflow-wrap:anywhere}
+.wr-list+.wr-list{margin-top:10px}
+.wr-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:start;padding:13px 14px;border-bottom:1px solid var(--line);min-width:0}
+.wr-row:last-child,.wr-form:last-child{border-bottom:0}
+.wr-main{display:grid;gap:5px;min-width:0}
+.wr-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.wr-title b{font-weight:600;font-size:14px;overflow-wrap:anywhere;min-width:0}
+.wr-row.off .wr-title b,.wr-row.off .wr-excerpt{color:var(--text-3)}
+/* OFF is said in words and color, never by color alone. */
+.wr-off{display:inline-block;font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:var(--t-orange);color:var(--warn-text);white-space:nowrap}
+.wr-dirty{display:inline-block;font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:var(--t-blue);color:var(--text);white-space:nowrap}
+.wr-excerpt{margin:0;font-size:12.5px;line-height:1.45;color:var(--text-2);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;max-width:75ch}
+.wr-chips{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.wr-chip{font-size:11.5px;padding:2px 7px;border-radius:6px;background:var(--sf2);box-shadow:inset 0 0 0 1px var(--line);color:var(--text-2);white-space:nowrap}
+.wr-chip.more{color:var(--text-3)}
+.wr-ctl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;min-width:0;padding-top:1px}
+.wr-ctl .switch{margin-right:4px}
+.wr-foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.wr-chat,.wr-last{margin-top:10px}
+
+/* The form: inline, in the row it edits (or as a new card for Add). */
+.wr-form{display:grid;gap:12px;padding:16px 16px 14px;background:var(--sf2);border-bottom:1px solid var(--line);min-width:0}
+.wr-fhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wr-fhead b{font-size:14px;font-weight:600}
+.wr-fnote{margin:0;font-size:12.5px;color:var(--warn-text);overflow-wrap:anywhere}
+.wr-form .inp{background:var(--sf)}
+.wr-text{field-sizing:content;min-block-size:4lh;max-block-size:none;resize:vertical;line-height:1.5;overflow-wrap:anywhere}
+.wr-count{font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.wr-count[data-over]{color:var(--danger-text);font-weight:500}
+.wr-pos{border:0;margin:0;padding:0;display:grid;gap:8px;min-width:0}
+.wr-pos legend{padding:0;margin-bottom:6px}
+.wr-pquick{display:flex;gap:6px;flex-wrap:wrap}
+.wr-pgroup{display:grid;grid-template-columns:76px minmax(0,1fr);gap:6px 10px;align-items:start;min-width:0}
+.wr-pgh{font-size:12px;color:var(--text-3);padding-top:5px}
+.wr-pboxes{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.wr-pbox{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border-radius:8px;background:var(--sf);box-shadow:var(--card);font-size:12.5px;cursor:pointer;min-width:0}
+.wr-pbox:has(input:checked){box-shadow:0 0 0 1.5px var(--text)}
+.wr-pbox:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.wr-pbox input,.wr-onbox input{margin:0;width:14px;height:14px;accent-color:var(--text)}
+.wr-onbox{display:inline-flex;align-items:center;gap:8px;font-size:13px;justify-self:start;cursor:pointer}
+.wr-limits{margin:0;font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.wr-ferr{margin:0;font-size:12.5px;color:var(--danger-text);overflow-wrap:anywhere}
+.wr-ferr:empty{display:none}
+.wr-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wr-keys{margin-left:auto;font-size:11.5px;color:var(--text-3)}
+@media (max-width:760px){.wr-row{grid-template-columns:minmax(0,1fr)}.wr-ctl{justify-content:flex-start}.wr-pgroup{grid-template-columns:minmax(0,1fr)}.wr-pgh{padding-top:0}.wr-keys{display:none}}
+
+/* ---- The Leader's rule-change card, inside the Allow/Deny panel ---- */
+.apv code[hidden]{display:none}
+.wr-prop{display:grid;gap:10px;padding:10px 12px;border-radius:10px;background:var(--sf);min-width:0}
+/* The changes scroll on their own, and give back height first, so the chat above keeps room for a few lines. */
+.wr-pbody{display:grid;gap:10px;max-height:28vh;overflow:auto;min-width:0;outline:none;border-radius:6px}
+.wr-pbody:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+/* The same soft edge as the chat (view-edges, public/styles/02-chat-panels.css) where the changes go on past it. */
+@supports (animation-timeline:scroll()){.wr-pbody{mask-image:linear-gradient(to bottom,transparent,#000 var(--view-fade-top),#000 calc(100% - var(--view-fade-bottom)),transparent);animation:view-edges linear both;animation-timeline:scroll(self)}}
+.wr-pmeta{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;font-size:12.5px;color:var(--text-2)}
+.wr-pmeta b{color:var(--text);font-weight:600}
+.wr-pstale{margin:0;padding:8px 10px;border-radius:9px;background:var(--t-red);color:var(--danger-text);font-size:12.5px;overflow-wrap:anywhere}
+.wr-pchange{display:grid;gap:6px;min-width:0}
+.wr-pkind{font-size:11.5px;font-weight:600;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em}
+.wr-pgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.wr-pgrid.one{grid-template-columns:minmax(0,1fr)}
+.wr-pside{display:grid;gap:4px;align-content:start;padding:9px 10px;border-radius:9px;background:var(--sf2);min-width:0}
+.wr-plbl{font-size:11.5px;font-weight:600;color:var(--text-3)}
+.wr-pside b{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.wr-pside p{margin:0;font-size:12.5px;line-height:1.5;color:var(--text);overflow-wrap:anywhere}
+.wr-pside small{font-size:12px;color:var(--text-2);overflow-wrap:anywhere}
+/* Changed words: struck and red-tinted before, underlined and green-tinted after, so the change reads without color too. */
+.wr-prop del{background:var(--t-red);color:var(--danger-text);text-decoration:line-through;text-decoration-thickness:1px;border-radius:3px;padding:0 1px}
+.wr-prop ins{background:var(--t-green);color:var(--working-text);text-decoration:underline;text-underline-offset:2px;border-radius:3px;padding:0 1px}
+.wr-pfoot{margin:0;font-size:12px;color:var(--text-3)}
+.wr-inbox{margin:0;font-size:13px;color:var(--text-2)}
+@media (max-width:720px){.wr-pgrid{grid-template-columns:minmax(0,1fr)}}
+
+/* ---- The owner's PASS audit card (task panel) ---- */
+[data-fct-pass-audit="pending"]{gap:8px;padding:14px}
+[data-fct-pass-audit="pending"] .wr-pitem{padding:8px 10px}
+[data-fct-pass-audit="pending"] .fct-why{line-height:1.3}
+.fct-rules{overflow-wrap:anywhere;min-width:0}
+.fct-rules summary{cursor:pointer}
+.fct-rules summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wr-plist{list-style:none;margin:0;padding:0;display:grid;gap:6px;min-width:0}
+.wr-pitem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;align-items:start;padding:10px 12px;border-radius:11px;background:var(--sf);box-shadow:var(--card);min-width:0}
+.wr-ptext{display:grid;gap:4px;justify-items:start;min-width:0}
+.wr-ptext .fct-ftext{margin:0;color:var(--text);font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap}
+.wr-ppick{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border-radius:8px;background:var(--sf2);font-size:12.5px;white-space:nowrap}
+.wr-ppick:has(input:checked){box-shadow:0 0 0 1.5px var(--text)}
+.wr-ppick input{margin:0;width:14px;height:14px;accent-color:var(--text)}
+.wr-pfix{cursor:pointer}
+@media (max-width:640px){.wr-pitem{grid-template-columns:minmax(0,1fr)}.wr-ppick{justify-self:start}}
+@media (prefers-reduced-motion:reduce){.wr-scope [role="radio"]{transition:none}}

@@ -11,8 +11,18 @@
   <link rel="stylesheet" href="/styles/02-chat-panels.css">
   <link rel="stylesheet" href="/styles/03-popovers-settings.css">
   <link rel="stylesheet" href="/fixed-crew/crew.css">
+  <link rel="stylesheet" href="/gates/gates.css">
+  <link rel="stylesheet" href="/work-rules/work-rules.css">
+  <link rel="stylesheet" href="/memory/memory.css">
   <link rel="stylesheet" href="/first-run/first-run.css">
   <script defer src="/logos.js"></script>
+  <script defer src="/work-rules/editor.js"></script>
+  <script defer src="/work-rules/proposal.js"></script>
+  <script defer src="/work-rules/pass-audit.js"></script>
+  <script defer src="/memory/view.js"></script>
+  <script defer src="/memory/draft-link.js"></script>
+  <script defer src="/memory/editor.js"></script>
+  <script defer src="/memory/proposal.js"></script>
   <script defer src="/first-run/cli-help.js"></script>
   <script defer src="/first-run/catalog.js"></script>
   <script defer src="/first-run/other-tool.js"></script>
@@ -21,31 +31,41 @@
   <script defer src="/first-run/key-panel.js"></script>
   <script defer src="/first-run/tools.js"></script>
   <script defer src="/first-run/steps.js"></script>
+  <script defer src="/first-run/work-rules.js"></script>
   <script defer src="/first-run/view.js"></script>
   <script defer src="/model-picker.js"></script>
+  <script defer src="/gates/status.js"></script>
+  <script defer src="/gates/settings.js"></script>
   <script defer src="/fixed-crew/state.js"></script>
   <script defer src="/fixed-crew/view.js"></script>
   <script defer src="/fixed-crew/task-state.js"></script>
   <script defer src="/fixed-crew/task-archive-view.js"></script>
+  <script defer src="/fixed-crew/process-recovery.js"></script>
+  <script defer src="/fixed-crew/task-continuation.js"></script>
   <script defer src="/fixed-crew/task-view.js"></script>
   <script defer src="/fixed-crew/task-events.js"></script>
   <script defer src="/fixed-crew/events.js"></script>
   <script defer src="/fixed-crew/project-dialog.js"></script>
   <script defer src="/app/01-markdown-state.js"></script>
   <script defer src="/app/02-selectors-format.js"></script>
+  <script defer src="/app/02a-connection.js"></script>
   <script defer src="/app/03-state-sync.js"></script>
   <script defer src="/app/03a-chat-events.js"></script>
   <script defer src="/app/04-messages.js"></script>
   <script defer src="/app/05-layers-approvals.js"></script>
   <script defer src="/app/05a-confirmations.js"></script>
+  <script defer src="/app/05a-topbar.js"></script>
   <script defer src="/app/06-crew-rail.js"></script>
   <script defer src="/app/06a-tab-status.js"></script>
   <script defer src="/app/07-chat.js"></script>
   <script defer src="/app/07a-conversation-dom.js"></script>
+  <script defer src="/app/07b-attachments.js"></script>
   <script defer src="/app/08-seat-view-details.js"></script>
   <script defer src="/app/08a-sidebar-details.js"></script>
   <script defer src="/app/09-needs-you-stopping.js"></script>
+  <script defer src="/app/09a-permissions.js"></script>
   <script defer src="/app/10-dialogs-seat-card.js"></script>
+  <script defer src="/app/10a-settings-editors.js"></script>
   <script defer src="/app/11-settings-render.js"></script>
   <script defer src="/app/12-events-queue-init.js"></script>
 </head>
@@ -96,6 +116,7 @@
           <span class="savest" id="saveSt" role="status" data-saved-state></span>
           <button class="soft" id="saveBtn" type="button" data-session-action="save"></button>
           <button class="soft ico" id="chatMore" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Chat options: past sessions, clear" title="Past sessions, clear"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="3" cy="7" r="1.3" fill="currentColor"/><circle cx="7" cy="7" r="1.3" fill="currentColor"/><circle cx="11" cy="7" r="1.3" fill="currentColor"/></svg></button>
+          <div class="saveline" id="saveLine" role="status" aria-live="polite" hidden></div>
         </div>
         <div id="view">
           <div id="fixedView" hidden></div>
@@ -112,7 +133,7 @@
           <div class="cbox" id="cbox">
             <div id="atts" class="atts" aria-label="Attachments" hidden></div>
             <textarea id="ci" rows="1" placeholder="Message the leader..." aria-label="Message the leader"></textarea>
-            <div class="ctools" id="ctools"><button class="tool" id="attachBtn" type="button" title="Attach images or files (or paste them)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.2 7.4 8 12.6a3.3 3.3 0 0 1-4.7-4.7l5.4-5.4a2.2 2.2 0 0 1 3.1 3.1L6.5 11a1.1 1.1 0 0 1-1.6-1.6l4.7-4.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tl2">Attach</span></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,.txt,.md,.markdown,.pdf,.csv,.json,.jsonc,.yaml,.yml,.toml,.xml,.html,.htm,.css,.scss,.js,.jsx,.mjs,.cjs,.ts,.tsx,.py,.rs,.go,.java,.c,.h,.cc,.cpp,.cs,.swift,.kt,.sql,.sh,.ps1,.bat,.log,.diff,.patch" multiple hidden><button class="tool perm" id="permBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Permission mode"><i class="perm-dot" aria-hidden="true"></i><span data-permission-label>Auto-accept edits</span><svg class="perm-chevron" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m3 4.5 3 3 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tool fold" id="folderBtn" type="button"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4.5c0-.8.7-1.5 1.5-1.5h3l1.5 1.5h4.5c.8 0 1.5.7 1.5 1.5v5.5c0 .8-.7 1.5-1.5 1.5h-9C2.7 13 2 12.3 2 11.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span id="folder"></span></button><span class="spacer"></span><span class="loadinghint" id="chatStatus" role="status" hidden></span><button class="send" id="sendBtn" type="button" aria-label="Send message"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+            <div class="ctools" id="ctools"><button class="tool" id="attachBtn" type="button" title="Attach images or files (or paste them)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.2 7.4 8 12.6a3.3 3.3 0 0 1-4.7-4.7l5.4-5.4a2.2 2.2 0 0 1 3.1 3.1L6.5 11a1.1 1.1 0 0 1-1.6-1.6l4.7-4.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tl2">Attach</span></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,.txt,.md,.markdown,.pdf,.csv,.json,.jsonc,.yaml,.yml,.toml,.xml,.html,.htm,.css,.scss,.js,.jsx,.mjs,.cjs,.ts,.tsx,.py,.rs,.go,.java,.c,.h,.cc,.cpp,.cs,.swift,.kt,.sql,.sh,.ps1,.bat,.log,.diff,.patch" multiple hidden><button class="tool perm" id="permBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Permission mode"><i class="perm-dot" aria-hidden="true"></i><span data-permission-label>Auto-accept edits</span><svg class="perm-chevron" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m3 4.5 3 3 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tool fold" id="folderBtn" type="button"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4.5c0-.8.7-1.5 1.5-1.5h3l1.5 1.5h4.5c.8 0 1.5.7 1.5 1.5v5.5c0 .8-.7 1.5-1.5 1.5h-9C2.7 13 2 12.3 2 11.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span id="folder"></span></button><span class="spacer"></span><span class="loadinghint" id="chatStatus" role="status" hidden></span><button class="tool stopreply" id="stopReplyBtn" type="button" hidden><i aria-hidden="true"></i><span>Stop</span></button><button class="send" id="sendBtn" type="button" aria-label="Send message"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
           </div>
         </div>
       </div>
@@ -168,7 +189,7 @@
 
 <div class="modal" id="modal" role="dialog" aria-label="Add a tab" aria-modal="true" tabindex="-1" hidden inert aria-hidden="true">
   <h2>Add a tab to <span id="mProj">Project</span></h2>
-  <div class="field"><label class="lbl" for="tName">Name</label><input id="tName" maxlength="64" placeholder="e.g. Automation"></div>
+  <div class="field"><label class="lbl" for="tName">Name</label><input id="tName" maxlength="64" placeholder="e.g. Automation" aria-describedby="tNameErr"><p class="field-err" id="tNameErr" role="alert" hidden></p></div>
   <div class="field fc-create" id="tCrew" hidden></div>
   <div class="field"><span class="lbl">Home folder</span><div class="pathrow"><span class="path" id="tDir" title="No folder chosen">No folder chosen</span><button class="btn" id="browse" type="button">Browse</button><span class="inline-warn" id="tFolderWarn" role="alert" hidden>Choose a folder first</span></div></div>
   <p class="faint" style="font-size:12.5px">Starts in the project folder. Its crew works in the folder you pick; no CLI is held to it by a sandbox, they are only asked to stay inside.</p>
@@ -177,7 +198,7 @@
 </div>
 <div class="modal" id="projModal" role="dialog" aria-label="New project" aria-modal="true" tabindex="-1" hidden inert aria-hidden="true">
   <h2>New project</h2>
-  <div class="field"><label class="lbl" for="pName">Name</label><input id="pName" placeholder="e.g. My project" maxlength="64"></div>
+  <div class="field"><label class="lbl" for="pName">Name</label><input id="pName" placeholder="e.g. My project" maxlength="64" aria-describedby="pNameErr"><p class="field-err" id="pNameErr" role="alert" hidden></p></div>
   <div class="field"><span class="lbl">Project folder</span><div class="pathrow"><span class="path" id="pDir" title="No folder chosen">No folder chosen</span><button class="btn" id="pBrowse" type="button">Browse</button><span class="inline-warn" id="pFolderWarn" role="alert" hidden>Choose a folder first</span></div><p class="faint" id="pFolderHelp" style="font-size:12.5px"></p></div>
   <div class="field fc-create" id="pCrew" hidden></div>
   <label class="onlybox" for="pOnly"><input type="checkbox" id="pOnly" checked><span>Work on this project only</span><small>Adds an AGENTS.md to the folder so the leader stays on this project.</small></label>
@@ -185,7 +206,7 @@
 </div>
 <div class="modal" id="renameModal" role="dialog" aria-label="Rename" aria-modal="true" tabindex="-1" hidden inert aria-hidden="true">
   <h2 id="renameTitle">Rename</h2>
-  <div class="field"><input id="renameInput" maxlength="64" aria-label="Name"></div>
+  <div class="field"><input id="renameInput" maxlength="64" aria-label="Name" aria-describedby="renameErr"><p class="field-err" id="renameErr" role="alert" hidden></p></div>
   <div class="mfoot"><button class="btn" data-close type="button">Cancel</button><button class="btn primary" id="renameSave" type="button">Save</button></div>
 </div>
 <div class="modal" id="avModal" role="dialog" aria-label="Choose a picture" aria-modal="true" tabindex="-1" hidden inert aria-hidden="true">

@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 // Fix pack 2, block 1 (server core), part 2: the engine (server/process.ts), the folder rule, the start-up sweep of a crashed server's leftovers, and a damaged chat file.
 import test from "node:test";
 import assert from "node:assert/strict";

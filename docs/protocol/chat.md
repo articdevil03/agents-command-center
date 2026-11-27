@@ -1,0 +1,21 @@
+# Chat, Save and attachments
+
+Chat and steer accept `images` and `files` as uploaded scratch paths. Optional `imageNames` and `fileNames` are parallel arrays: each must have exactly as many entries as its path array. Names are nonempty, at most 120 characters, with no control or direction characters. They are display metadata, not storage paths. Names persist with the chat and follow steered messages. See `server/main/attachment-metadata.ts` and `server/main/messages/chat.ts`.
+
+The paste-image endpoint checks that bytes match the declared PNG, JPEG or WebP signature before writing. This does not decode the image or prove it is complete. The page also waits for image decoding before sending. Existing size, scratch-path and app-key checks still apply.
+
+## Server-owned Save
+
+`save { tabId }` uses `saveEligibility` in `server/main/save-handover.ts`. A pending approval, another Save, a missing/dead Leader, an unreadable chat or an unread handover blocks Save. A changed Leader or vault setting requires a message first. With no new chat revision there is nothing to save, except an eligible vault-copy retry. State exposes the eligibility and reason to the page.
+
+Saves serialize per tab and wait for the current turn. The app asks the Leader for content through `submit_handover { requestId, content }`. The Leader does not choose destination paths or publish the files. Content must be nonempty, without NUL, and at most 100000 bytes. The request is bound to the tab, Leader instance, folder, permission mode, vault setting, chat-clear generation and the saved-notes revision its own message carried (the page may name a revision, which can only make the binding stricter). If the owner changes the notes while a Save runs, the submission is refused with a plain message and publishes nothing. A late or repeated submission cannot publish.
+
+The app publishes the local copy to `<tab folder>/.command-center/<tabId>/RESUME.md` using a temporary file and checked replacement. Links and junctions are refused. In Ask mode an owner Allow/Deny card names both derived destinations and the content. Auto-accept and Bypass permit publication without that card. Plan mode saves locally only and skips the vault copy.
+
+With a connected available vault, the app derives its own handover destination and publishes the vault copy. An existing destination must be an app-owned handover. Frontmatter projectId and tabId bind ownership. Foreign or unparsable IDs leave the original intact and select an alternate name with a hash of tabId; an unsafe or foreign alternate is refused. Legacy app handovers without IDs keep their existing destination when ownership permits. Local and vault publication have separate results. A failed vault copy is visible and may be retried; it does not erase a saved local handover. The app marks the transcript saved only after local success and records the Leader's past session. Clear can invalidate a running Save.
+
+The Save receipt is `{ requestId, local, vault, dailyLink }`. Each publication is `{ status: "saved" | "failed" | "skipped", path, reason }`. `dailyLink` is always `skipped`: this operation leaves daily notes unchanged. The receipt is included in `saved` and the tab's Save state. A pending approval already present before Save refuses it; an approval raised by its own Save waits for the owner. The turn timeout re-arms while approval is pending.
+
+An empty stopped reply stores one notice in the transcript. The page suppresses duplicate stop callbacks and temporary notes when that saved notice is present, including after reload.
+
+When the owner answers a memory proposal (`propose_memory_change`), the server sends every connected page `{ type: "memoryProposalOutcome", tabId, proposalId, result, reason, revision }`. `proposalId` is the approval id; `result` is `applied` (every requested copy done), `partial` (some copies done, some not, with the plain `reason`), `refused` (nothing changed, with the plain `reason`), `denied`, `stopped` (nothing was written; `reason` says which: the Leader was stopped or replaced, the tab was changed or removed, or the notes vault was changed or disconnected) or `stale` (the notes changed since the proposal). Pages show this result and never guess it from a revision change.

@@ -1,3 +1,4 @@
+import { DATA_FOLDERS } from "../data-layout.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -88,7 +89,7 @@ export function recoverWorkspace(root: string, defaults: (folder: string) => Wor
     let record = readRecord(marker, root);
     if (record?.status === "complete") {
       if (workspaceFormat(optionalBytes(workspace, root)) !== "fixed") throw new Error("Completed workspace is missing or was replaced with legacy data.");
-      return { blocked: false, recovered: true, archive: join(root, "backups", record.archive) };
+      return { blocked: false, recovered: true, archive: join(root, DATA_FOLDERS.backups, record.archive) };
     }
     const current = optionalBytes(workspace, root), format = workspaceFormat(current);
     const priorData = () => ["config/projects.json", "config/setups.json", "config/launch-safety.json", "requests.json", "chats", "tasks", "executions", "avatars"]
@@ -102,13 +103,13 @@ export function recoverWorkspace(root: string, defaults: (folder: string) => Wor
       fresh.projects[0].folder = join(root, "example-project", id);
       fresh.projects[0].tabs[0].folder = fresh.projects[0].folder;
       const archive = `fixed-crew-v1-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`;
-      noLinks(join(root, "backups"), root);
-      mkdirSync(join(root, "backups"), { recursive: true });
-      mkdirSync(join(root, "backups", archive));
+      noLinks(join(root, DATA_FOLDERS.backups), root);
+      mkdirSync(join(root, DATA_FOLDERS.backups), { recursive: true });
+      mkdirSync(join(root, DATA_FOLDERS.backups, archive));
       record = { version: 1, status: "prepared", archive, entries, freshBytes: JSON.stringify(fresh, null, 2) + "\n" };
       saveRecoveryRecord(marker, record, root);
     }
-    const archive = join(root, "backups", record.archive);
+    const archive = join(root, DATA_FOLDERS.backups, record.archive);
     noLinks(archive, root);
     // After publication, restart may only finish the journal, never recopy the
     // new workspace over its old backup or allocate another history identity.

@@ -1,8 +1,8 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { scratchDir } from "./temp-root.ts";
 import { MemoryCredentialStore, IpcCredentialStore, UNSAFE_KEY_STORE } from "../server/settings/cli-key-store.ts";
 import { CLI_KEY_PROFILES, keyProfile, keyEnvFor } from "../server/settings/cli-key-profiles.ts";

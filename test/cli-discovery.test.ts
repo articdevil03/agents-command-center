@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 // Proves the discovery parsers against REAL captured CLI output (guard 4:
 // "a pure parser over captured real CLI output"), and the call site
 // (discoverClaudeEffort/discoverOpencodeModels) against an injected fake

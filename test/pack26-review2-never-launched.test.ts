@@ -47,7 +47,7 @@ test("P26R7N cold restart preserves task-only stage", async t => {
   for (const stage of ["planned", "inspected", "review", "shipping"] as const) {
     const f = await neverFixture(t, stage === "inspected");
     if (stage === "inspected") { await f.worker("rough"); await f.worker("visualCheck"); await f.worker("inspect");
-      f.ws.message({ type: "approveFixedRough", requestId: "rough-approval", tabId: f.tabId, ...f.expected(), roughRevision: f.task().roughRevision }); }
+      f.ws.message({ type: "approveFixedRough", requestId: "rough-approval", tabId: f.tabId, ...f.expected(), roughRevision: f.task().roughRevision }); await f.idle(); }
     if (["review", "shipping"].includes(stage)) await f.ready();
     f.rewrite(task => { task.stage = stage; });
     const id = await f.request(stage === "inspected" ? "polish" : "build");
@@ -145,7 +145,7 @@ test("P26R7N durable cancellation response failure and stale continuation", asyn
   const store = f.server.fixedTasks, get = store.get; let published = false;
   store.get = (tabId: string) => {
     const value = get(tabId);
-    if (value?.executions.find(e => e.id === id)?.status === "failed" && !published) { published = true; throw new Error("post-publication state response failure"); }
+    if (value?.executions.find(e => e.id === id)?.status === "failed") { published = true; throw new Error("post-publication state response failure"); }
     return value;
   };
   try { assert.equal((await f.reconcile(id)).isError, true); }

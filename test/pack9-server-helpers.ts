@@ -1,10 +1,10 @@
+import { tmpdir } from "node:os";
 import { SERVER_START_MS, waitForServerStart } from "./server-start.ts";
 // Pack 9 server tests, shared setup: a real server with fake CLIs and a fake activity home, a websocket client, and writers for the fake Codex, Claude and OpenCode session records.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
@@ -15,6 +15,7 @@ import { scratchDir } from "./temp-root.ts";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { attachCrashCatcher } from "./crash-catcher.ts";
 import { codexRecord as plantCodexRecord } from "./codex-record.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 
 const LEADER_SEAT = FIXED_CREW.find((seat) => seat.slot === "leader")!;
 export const LEADERS = { codex: { cli: "codex", model: "gpt-6-sol", effort: "high" }, claude: { cli: LEADER_SEAT.preferred.cli, model: LEADER_SEAT.preferred.model, effort: LEADER_SEAT.preferred.effort }, opencode: { cli: "opencode", model: "fakeprov/fake-model", effort: "max" } };
@@ -39,52 +40,58 @@ export type TabSpec = { id: string; name?: string; folder: string };
 export async function boot(options: { temp?: string; env?: Record<string, string>; noActivityHome?: boolean; leader?: keyof typeof LEADERS; tabs?: (work: string) => TabSpec[]; fixedControls?: boolean } = {}): Promise<Server> {
   const fresh = !options.temp;
   const temp = options.temp ?? mkdtempSync(join(tmpdir(), "cc-pack9-"));
-  const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), activityHome = join(temp, "activity-home");
-  for (const dir of [home, work, activityHome, join(data, "config")]) mkdirSync(dir, { recursive: true });
-  if (fresh) {
-    const tab = (spec: TabSpec) => fixedTab(spec.id, spec.folder, { leader: LEADERS[options.leader ?? "codex"] as any, coder: WORKER as any, helper: WORKER as any }, spec.name ?? spec.id);
-    const specs = options.tabs?.(work) ?? [{ id: TAB_A, folder: work }, { id: TAB_B, folder: work }];
-    for (const spec of specs) mkdirSync(spec.folder, { recursive: true });
-    writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p9", work, specs.map(tab)), name: "P9" }])));
+  try {
+    const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), activityHome = join(temp, "activity-home");
+    for (const dir of [home, work, activityHome, join(data, "config")]) mkdirSync(dir, { recursive: true });
+    if (fresh) {
+      const tab = (spec: TabSpec) => fixedTab(spec.id, spec.folder, { leader: LEADERS[options.leader ?? "codex"] as any, coder: WORKER as any, helper: WORKER as any }, spec.name ?? spec.id);
+      const specs = options.tabs?.(work) ?? [{ id: TAB_A, folder: work }, { id: TAB_B, folder: work }];
+      disableFixtureCrewOnly(data, specs.map(({ id }) => id));
+      for (const spec of specs) mkdirSync(spec.folder, { recursive: true });
+      writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p9", work, specs.map(tab)), name: "P9" }])));
+    }
+    const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: {} }));
+    if (options.fixedControls && process.env.CC_FCX_NATIVE_REPLAY !== "1") {
+      // A finite owned Node CLI avoids a cmd/ping grandchild in sandbox runs.
+      // Native replay keeps the original cmd fixtures and the real tree probe.
+      writeFileSync(join(temp, "worker.cjs"), `const fs=require('fs');fs.writeFileSync('run-wrote.txt','ran');setTimeout(()=>{},Math.max(0,Number(process.env.FAKE_RUN_SLEEP||0)-1)*1000);`);
+    }
+    const key = randomBytes(32).toString("hex");
+    const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    const env: Record<string, string | undefined> = {
+      ...process.env, HOME: home, USERPROFILE: home, PATH: [cliDir, dirname(process.execPath), system32].join(";"),
+      CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
+      CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
+      FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, ...(options.noActivityHome ? {} : { CC_TEST_FAKE_CLI_ACTIVITY_HOME: activityHome }),
+      // Real fixed launch with a finite fake CLI. Descendant confirmation is an
+      // explicit test boundary unless native replay is requested outside sandbox.
+      ...(options.fixedControls ? { CC_FCX_SERVER: "1", CC_FCX_TREE_BOUNDARY: process.env.CC_FCX_NATIVE_REPLAY === "1" ? "0" : "1", CC_FCX_GIT_BOUNDARY: "0", NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${new URL("./fixed-crew-execution-helpers.ts", import.meta.url).href}` } : {}), ...options.env,
+    };
+    const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
+    attachCrashCatcher(child.pid, "pack9-server");
+    let log = "";
+    child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+    // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
+    const port = await waitForServerStart(child, () => log);
+    return {
+      port, key, temp, data, work, activityHome, child, log: () => log,
+      stop: async (keep = false) => {
+        try {
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = new Promise((ok) => child.once("exit", ok));
+            child.once("error", () => {});
+            try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
+            await Promise.race([exited, sleep(8000)]);
+            if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
+          }
+        // A crew run's fake CLI can still hold the work folder for a few seconds (a failed test leaves it running): retry rather than let the removal error hide the real failure.
+        } finally { if (!keep) removeWithRetry(temp, 40, 500); }
+      },
+    };
+  } catch (error) {
+    if (fresh) removeWithRetry(temp);
+    throw error;
   }
-  const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: {} }));
-  if (options.fixedControls && process.env.CC_FCX_NATIVE_REPLAY !== "1") {
-    // A finite owned Node CLI avoids a cmd/ping grandchild in sandbox runs.
-    // Native replay keeps the original cmd fixtures and the real tree probe.
-    writeFileSync(join(temp, "worker.cjs"), `const fs=require('fs');fs.writeFileSync('run-wrote.txt','ran');setTimeout(()=>{},Math.max(0,Number(process.env.FAKE_RUN_SLEEP||0)-1)*1000);`);
-  }
-  const key = randomBytes(32).toString("hex");
-  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const env: Record<string, string | undefined> = {
-    ...process.env, HOME: home, USERPROFILE: home, PATH: [cliDir, dirname(process.execPath), system32].join(";"),
-    CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
-    CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
-    FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, ...(options.noActivityHome ? {} : { CC_TEST_FAKE_CLI_ACTIVITY_HOME: activityHome }),
-    // Real fixed launch with a finite fake CLI. Descendant confirmation is an
-    // explicit test boundary unless native replay is requested outside sandbox.
-    ...(options.fixedControls ? { CC_FCX_SERVER: "1", CC_FCX_TREE_BOUNDARY: process.env.CC_FCX_NATIVE_REPLAY === "1" ? "0" : "1", CC_FCX_GIT_BOUNDARY: "0", NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${new URL("./fixed-crew-execution-helpers.ts", import.meta.url).href}` } : {}), ...options.env,
-  };
-  const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
-  attachCrashCatcher(child.pid, "pack9-server");
-  let log = "";
-  child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
-  // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
-  const port = await waitForServerStart(child, () => log);
-  return {
-    port, key, temp, data, work, activityHome, child, log: () => log,
-    stop: async (keep = false) => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) {
-          const exited = new Promise((ok) => child.once("exit", ok));
-          child.once("error", () => {});
-          try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
-          await Promise.race([exited, sleep(8000)]);
-          if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
-        }
-      // A crew run's fake CLI can still hold the work folder for a few seconds (a failed test leaves it running): retry rather than let the removal error hide the real failure.
-      } finally { if (!keep) removeWithRetry(temp, 40, 500); }
-    },
-  };
 }
 
 export async function client(server: Server) {

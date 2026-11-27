@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { scratchDir, importWithTempDataRoot } from "./temp-root.ts";
-import { resolvedVault, vaultHandoverPath, vaultSlug, verifiedVaultCopy, vaultSaveInstruction, vaultNotice } from "../server/vault.ts";
+import { resolvedVault, vaultHandoverPath, vaultSlug, verifiedVaultCopy, vaultHandoverText, vaultNotice } from "../server/vault.ts";
 import { checkVaultStatus } from "../server/settings/vault.ts";
 
 test("safe slugs and fixed app-owned paths for hostile and long names", () => {
@@ -75,10 +75,12 @@ test("vault settings validate real directories, write access and remove the uniq
 test("notice and Save additions are absent without a vault and in Plan Save", () => {
   assert.equal(vaultNotice(null), "");
   assert.match(vaultNotice("C:\\vault"), /guide note first/);
-  assert.equal(vaultSaveInstruction(null, "accept", "p", "t", "2026-11-16T00:00:00Z"), "");
-  assert.equal(vaultSaveInstruction("C:\\vault\\note.md", "plan", "p", "t", "2026-11-16T00:00:00Z"), "");
-  const instruction = vaultSaveInstruction("C:\\vault\\note.md", "accept", "p", "t", "2026-11-16T00:00:00Z");
-  for (const required of ["type: command-center-handover", 'project: "p"', 'tab: "t"', 'saved: "2026-11-16T00:00:00Z"', "Only if", "append one line", "Never rewrite"]) assert.ok(instruction.includes(required), required);
+  assert.equal(vaultHandoverText(null, "accept", "p", "t", "2026-11-16T00:00:00Z"), null);
+  assert.equal(vaultHandoverText("handover", "plan", "p", "t", "2026-11-16T00:00:00Z"), null);
+  const content = vaultHandoverText("handover", "accept", "p", "t", "2026-11-16T00:00:00Z")!;
+  for (const required of ["type: command-center-handover", 'project: "p"', 'tab: "t"', 'saved: "2026-11-16T00:00:00Z"', "handover"]) assert.ok(content.includes(required), required);
+  assert.match(vaultNotice("C:\\vault"), /Daily notes are append-only/);
+  assert.match(vaultNotice("C:\\vault"), /Never delete or overwrite a note you did not create/);
 });
 
 test("a vault path typed in a different case still verifies on Windows", { skip: process.platform !== "win32" && "SKIP: case-insensitive paths exist on Windows only" }, async () => {

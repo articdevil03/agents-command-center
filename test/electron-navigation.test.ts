@@ -167,6 +167,7 @@ function registerServerShutdownHandlers(proc, calls, t) {
     describeError: error => String(error),
     settingsService: { cliKeys: { close: () => calls.push("keys:close") }, models: { close: () => calls.push("models:close"), drain: async () => { calls.push("models:drain"); } }, installer: { close() {}, drain: async () => true }, login: { close: () => calls.push("login:close"), drain: async () => { calls.push("login:drain"); return true; } } },
     fixedGitOperations: { close: () => calls.push("git:close"), drain: () => { calls.push("git:drain"); return drain; } },
+    clearPlannerReportTimers() {}, // shutdown clears the planning-window timers; the order of recorded calls is unchanged
     closeWorkerAdmission: () => calls.push("worker:close"), drainWorkers: () => { calls.push("worker:drain"); return Promise.resolve(true); },
     clearTimeout() {}, clearInterval: (timer) => calls.push(`${timer.name} timer`),
     spawnSync: (command, args, options) => { calls.push({ command, args, options }); },

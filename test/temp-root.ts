@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import { after } from "node:test";
 import type { ChildProcess } from "node:child_process";
 import assert from "node:assert/strict";
@@ -15,8 +16,9 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 // including during mutation runs. Parent node_modules supplies dependencies.
 export function tempRoot(directories: string[] = []): string {
   const dir = mkdtempSync(join(root, ".cc-test-"));
-  const rel = relative(realpathSync(root), realpathSync(dir));
+  let rel = relative(root, dir);
   try {
+    rel = relative(realpathSync(root), realpathSync(dir));
     assert.match(rel, /^\.cc-test-[^\\/]+$/, "unsafe test root");
   } catch (err) {
     // rel is "" for root itself and starts with ".." for a parent -- never remove those.
@@ -37,10 +39,19 @@ function cpSync(from: string, to: string, options: { recursive: boolean }): void
   copyTree(from, to, { ...options, filter: (item) => !LIVE_CONFIG_FILES.has(item.replaceAll("\\", "/").split("/").pop()!) });
 }
 
+// A new folder under the OS temp dir, returned by its real path, with NO removal hook registered (a caller that must order its own hooks, such as a
+// test that stops a server before the folder goes, registers the removal itself). If anything after the allocation throws, the folder is removed first,
+// so a failed setup never leaves a folder behind. `realpath` is a parameter only so a test can make it fail.
+export function allocateScratch(prefix = "cc-scratch-", realpath: (path: string) => string = realpathSync): string {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  try { return realpath(folder); }
+  catch (error) { removeWithRetry(folder); throw error; }
+}
+
 // A plain scratch folder under the OS temp dir, for a test that copies no source and needs no node_modules above it:
 // a killed test leaves nothing in the repo. Removed (with retry) after the file's tests.
-export function scratchDir(): string {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), "cc-scratch-")));
+export function scratchDir(prefix = "cc-scratch-"): string {
+  const folder = allocateScratch(prefix);
   after(() => removeWithRetry(folder));
   return folder;
 }
@@ -70,15 +81,14 @@ export function keyHeaders<T extends Record<string, string>>(key: string, header
 // so a machine without those CLIs must not decide the result. One absolute folder of do-nothing .cmd files goes first on PATH for the file;
 // afterwards PATH is restored and exactly those files and the empty folder are removed.
 export function fakeCliOnPath(): void {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "cc-fakecli-")));
+  const dir = scratchDir("cc-fakecli-");
   const files = ["claude", "codex", "opencode"].map((name) => join(dir, `${name}.cmd`));
   for (const file of files) writeFileSync(file, "@echo off\r\n");
   const previous = process.env.PATH;
   process.env.PATH = `${dir}${delimiter}${previous ?? ""}`;
   after(() => {
     process.env.PATH = previous;
-    // The folder is ours (just made by mkdtempSync): removed with whatever a failed test left in it, so a red run leaves no cc-fakecli-* behind.
-    removeWithRetry(dir);
+    // scratchDir registered cleanup before any fake CLI file was written.
   });
 }
 

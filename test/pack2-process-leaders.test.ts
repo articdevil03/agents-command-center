@@ -1,3 +1,4 @@
+import { fixtureLeaderOptions } from "./crew-only-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -129,12 +130,12 @@ test("the Codex and OpenCode leaders watch their real child's process tree, and 
   const fakeChild = () => Object.assign(new EventEmitter(), { pid: never, exitCode: null, signalCode: null, stdin: Object.assign(new EventEmitter(), { writable: false }), stdout: new EventEmitter(), stderr: Object.assign(new EventEmitter(), { resume() {} }), kill: () => true }) as any;
   const made: Array<{ stop: () => void }> = [];
   try {
-    made.push(createCodexLeader({ model: "gpt-6-sol", effort: "high" }, folder, cb, { tools: [], mode: "accept", ask: async () => true, startTimeoutMs: 300 }));
-    made.push(createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, folder, cb, { bridge: { url: "http://127.0.0.1:1/mcp", token: "t" }, mode: "accept", ask: async () => true, startTimeoutMs: 300 }));
+    made.push(createCodexLeader({ model: "gpt-6-sol", effort: "high" }, folder, cb, { crewOnly: () => false, tools: [], mode: "accept", ask: async () => true, startTimeoutMs: 300 }));
+    made.push(createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, folder, cb, { crewOnly: () => false, bridge: { url: "http://127.0.0.1:1/mcp", token: "t" }, mode: "accept", ask: async () => true, startTimeoutMs: 300 }));
     assert.ok(await until(() => watched.length === 2, 5000), `both real children were watched: ${watched}`);
     watched.length = 0;
-    made.push(createCodexLeader({ model: "gpt-6-sol", effort: "high" }, folder, cb, { tools: [], mode: "accept", ask: async () => true, startTimeoutMs: 300, spawnFn: () => fakeChild() }));
-    made.push(createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, folder, cb, { bridge: { url: "http://127.0.0.1:1/mcp", token: "t" }, mode: "accept", ask: async () => true, startTimeoutMs: 300, spawnFn: () => fakeChild(), pickPort: async () => 1 }));
+    made.push(createCodexLeader({ model: "gpt-6-sol", effort: "high" }, folder, cb, { crewOnly: () => false, tools: [], mode: "accept", ask: async () => true, startTimeoutMs: 300, spawnFn: () => fakeChild() }));
+    made.push(createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, folder, cb, { crewOnly: () => false, bridge: { url: "http://127.0.0.1:1/mcp", token: "t" }, mode: "accept", ask: async () => true, startTimeoutMs: 300, spawnFn: () => fakeChild(), pickPort: async () => 1 }));
     await sleep(500);
     assert.deepEqual(watched, [], "a fake child has a made-up pid: it is not watched");
   } finally { for (const leaderHandle of made) leaderHandle.stop(); common.setProcessTreeForTests(null); await sleep(300); }
@@ -154,7 +155,8 @@ test("resolveClaudeCli: npm's extensionless shim is never chosen; the real claud
 
 test("Claude leader: a question tool is declined without a card; approvals still ask; the SDK spawns through the tracked spawn", async () => {
   const asked: string[] = [];
-  const options = leader.buildLeaderOptions({ model: "fake", effort: "medium" }, ".", null, undefined, "ask", async (tool) => { asked.push(tool); return true; });
+  // This approval test explicitly turns Crew-only OFF through the injected policy reader.
+  const options = fixtureLeaderOptions(leader.buildLeaderOptions)({ model: "fake", effort: "medium" }, ".", null, undefined, "ask", async (tool) => { asked.push(tool); return true; }, undefined, undefined, undefined, null, undefined, () => false);
   const question: any = await options.canUseTool!("AskUserQuestion", { questions: [{ question: "A or B?" }] }, { signal: new AbortController().signal, toolUseID: "q" } as any);
   assert.equal(question.behavior, "deny");
   assert.match(question.message, /Decide yourself/);
@@ -168,7 +170,7 @@ test("Claude leader: a question tool is declined without a card; approvals still
 test("Claude leader: in a Plan tab an approved ExitPlanMode does not turn later edits into silent ones", async () => {
   const run = async (mode: "plan" | "accept", live: string, holdsPlan?: () => boolean) => {
     const asked: string[] = [];
-    const options = leader.buildLeaderOptions({ model: "fake", effort: "medium" }, ".", null, undefined, mode, async (tool) => { asked.push(tool); return true; }, () => false, () => {}, holdsPlan);
+    const options = fixtureLeaderOptions(leader.buildLeaderOptions)({ model: "fake", effort: "medium" }, ".", null, undefined, mode, async (tool) => { asked.push(tool); return true; }, () => false, () => {}, holdsPlan);
     const result: any = await options.hooks!.PreToolUse![0].hooks[0]({ hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: { file_path: "x" }, tool_use_id: "id", permission_mode: live, session_id: "s", transcript_path: "x", cwd: "." } as any, "id", { signal: new AbortController().signal });
     return { asked, result };
   };
@@ -183,7 +185,7 @@ test("Claude leader: a tab switched to Plan while running asks before edits once
   const held = new Promise<void>((ok) => { release = ok; });
   const handle: any = { async *[Symbol.asyncIterator]() { await held; }, setPermissionMode: async () => {}, setModel: async () => {}, return: async () => ({ done: true, value: undefined }) };
   const asked: string[] = [];
-  const created = leader.createLeader({ model: "fake", effort: "medium" }, ".", null, { onDelta() {}, onDone() {}, onUsage() {}, onError() {} }, undefined, "accept", async (tool) => { asked.push(tool); return true; }, ((args: any) => { optionsSeen = args.options; return handle; }) as any);
+  const created = leader.createLeader({ model: "fake", effort: "medium" }, ".", null, { onDelta() {}, onDone() {}, onUsage() {}, onError() {} }, undefined, "accept", async (tool) => { asked.push(tool); return true; }, ((args: any) => { optionsSeen = args.options; return handle; }) as any, undefined, null, () => false);
   const edit = (live: string) => optionsSeen.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: { file_path: "x" }, tool_use_id: "id", permission_mode: live, session_id: "s", transcript_path: "x", cwd: "." }, "id", { signal: new AbortController().signal });
   await edit("acceptEdits");
   assert.deepEqual(asked, [], "an Accept tab edits without asking");

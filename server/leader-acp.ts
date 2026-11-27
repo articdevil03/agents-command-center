@@ -1,3 +1,4 @@
+import { assertCrewAdapter, type CrewPolicyReader } from "./leader/crew-policy.ts";
 import { plainFailure, vendorRemedy } from "./leader-common/plain-failure.ts";
 import { secretVariants, redactSecrets } from "./secret-redaction.ts";
 import type { KeyLaunch } from "./settings/cli-key.ts";
@@ -42,7 +43,8 @@ export type AcpLeaderDeps = {
 type Json = Record<string, any>;
 const clean = (value: unknown, max: number): string => String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
-export function createAcpLeader(_seat: LeaderSeat, tabFolder: string, cb: LeaderCallbacks, deps: AcpLeaderDeps): LeaderHandle {
+export function createAcpLeader(_seat: LeaderSeat, tabFolder: string, cb: LeaderCallbacks, deps: AcpLeaderDeps & { crewOnly?: CrewPolicyReader }): LeaderHandle {
+  assertCrewAdapter("acp", deps.crewOnly ?? (() => true));
   const name = deps.cli.name;
   let stopped = false, dead = false, turnOpen = false, killFailed = false;
   let sessionId: string | null = null;
@@ -274,6 +276,7 @@ export function createAcpLeader(_seat: LeaderSeat, tabFolder: string, cb: Leader
     turnOpen = true;
     activity.reset(); paragraphs.reset();
     usage = { ...usage, used: null, size: null };
+    assertCrewAdapter("acp", deps.crewOnly ?? (() => true));
     void ready.then(() => request("session/prompt", { sessionId, prompt: blocks(text, images) })).then((result) => {
       if (stopped || dead) return;
       cb.onSession?.(sessionId!);
@@ -305,7 +308,7 @@ export function createAcpLeader(_seat: LeaderSeat, tabFolder: string, cb: Leader
     // The CLI's own model stays; changing it live is not offered in this version.
     setModel: () => Promise.resolve(!stopped && !dead),
     // Full access only: any other mode is refused here too (the server refuses it first).
-    setPermissionMode: (mode: PermissionMode) => Promise.resolve(!stopped && !dead && mode === "bypass"),
+    setPermissionMode: (mode: PermissionMode) => { assertCrewAdapter("acp", deps.crewOnly ?? (() => true)); return Promise.resolve(!stopped && !dead && mode === "bypass"); },
     getPermissionMode: () => permissionModeForSdk("bypass"),
     process: () => leaderProcessState(child, killFailed),
   };

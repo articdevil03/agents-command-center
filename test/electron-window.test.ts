@@ -44,7 +44,7 @@ test("preload exposes the folder picker, Obsidian-only opener and the window but
   };
   runInNewContext(readFileSync("electron/preload.cjs", "utf8"), { require: (name) => { assert.equal(name, "electron"); return electron; } });
   assert.equal(exposed.name, "cc");
-  assert.deepEqual(Object.keys(exposed.api), ["appKey", "pickFolder", "openObsidian", "minimizeWindow", "toggleMaximizeWindow", "closeWindow", "isWindowMaximized", "onWindowMaximized", "onCloseRequested", "answerClose"]);
+  assert.deepEqual(Object.keys(exposed.api), ["appKey", "pickFolder", "openObsidian", "minimizeWindow", "toggleMaximizeWindow", "closeWindow", "isWindowMaximized", "onWindowMaximized", "onCloseRequested", "answerClose", "canSaveMemoryExport", "saveMemoryExport"]);
   assert.equal(await exposed.api.pickFolder(), "C:/Picked");
   assert.deepEqual(await exposed.api.openObsidian("obsidian://open?path=C%3A%5Cnotes"), { ok: true });
   assert.deepEqual(await exposed.api.appKey(), { ok: true }); await exposed.api.minimizeWindow(); await exposed.api.toggleMaximizeWindow(); await exposed.api.closeWindow(); await exposed.api.isWindowMaximized(); await exposed.api.answerClose("hold");
@@ -208,7 +208,7 @@ test("the main window never leaves the app: file drops, javascript: and custom s
 
 test("every IPC handler answers the main window's page only: another sender gets nothing and nothing happens", async () => {
   const { h } = await readyShell();
-  const channels = ["cc:app-key", "cc:pick-folder", "cc:open-obsidian", "cc:window-minimize", "cc:window-toggle-maximize", "cc:window-close", "cc:window-is-maximized", "cc:close-answer"];
+  const channels = ["cc:app-key", "cc:pick-folder", "cc:open-obsidian", "cc:window-minimize", "cc:window-toggle-maximize", "cc:window-close", "cc:window-is-maximized", "cc:close-answer", "cc:save-memory-export"];
   assert.deepEqual([...h.ipcHandlers.keys()].sort(), [...channels].sort(), "every registered handler is covered here");
   const orderBefore = [...h.order];
   for (const channel of channels) {

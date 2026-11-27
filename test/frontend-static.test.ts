@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -66,7 +67,7 @@ test("the page takes the app key from the Electron bridge or #key=, sends it on 
   const make = (context: Record<string, unknown>) => {
     const fetched: { url: string; options: any }[] = [];
     const store = new Map<string, string>(); const replaced: unknown[][] = [];
-    const scope = { fetch: async (url: string, options: any) => { fetched.push({ url, options }); return { ok: true }; }, sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
+    const scope = { clearTimeout() {}, renderConn() {}, reconnectTimer: 0, connState: "off", fetch: async (url: string, options: any) => { fetched.push({ url, options }); return { ok: true }; }, sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
       history: { replaceState: (...args: unknown[]) => { replaced.push(args); } }, location: { hash: "", pathname: "/", search: "" }, ...context };
     const api = runInNewContext(`${appSource.slice(start, end)}\n;({ getAppKey, keyedFetch })`, scope);
     return { ...api, fetched, replaced, store };
@@ -93,7 +94,8 @@ test("the page takes the app key from the Electron bridge or #key=, sends it on 
   const broken = make({ window: { cc: { appKey: async () => { throw new Error("no"); } } } });
   assert.equal(await broken.getAppKey(), "");
 
-  // A restarted server hands out a new key: a 403 on a POST, or a socket that closes before it ever opened, must drop the cached key.
+  // A restarted server hands out a new key: a 403 drops the cached key. A socket that closes before it ever opened only asks (F-17, Pack A A5):
+  // the key is dropped only when that keyed request gets a 403 (the behaviour is proven on the real page in test/pack-a-ui.test.ts).
   let current = key;
   const stale = make({ window: { cc: { appKey: async () => current } }, fetch: async () => ({ status: 403 }) });
   assert.equal(await stale.getAppKey(), key);
@@ -106,12 +108,14 @@ test("the page takes the app key from the Electron bridge or #key=, sends it on 
   assert.equal(kept.store.get("cc-app-key"), key, "the browser tab stored the key");
   await kept.keyedFetch("/api/paste-image", { method: "POST", headers: {}, body: "x" });
   assert.equal(kept.store.has("cc-app-key"), false, "a 403 removes the stored key from sessionStorage");
-  assert.match(appSource, /next\.addEventListener\("close", \(\) => \{\n      if \(socket !== next\) return;\n      if \(!everOpened\) forgetAppKey\(\);/, "a socket that closed before it opened forgets the key");
-  assert.match(appSource, /next\.addEventListener\("open", \(\) => \{\n      everOpened = true;/, "an opened socket keeps it");
+  assert.match(appSource, /next\.addEventListener\("close", \(\) => \{\n      if \(socket !== next\) return;\n      if \(!everOpened\) checkKeyAccepted\(\);/, "a socket that closed before it opened asks whether the key was refused");
+  assert.equal((appSource.match(/forgetAppKey\(\);/g) ?? []).length, 2, "the key is forgotten on a 403 or an explicitly reopened launch link");
+  assert.match(appSource, /next\.addEventListener\("open", \(\) => \{\n      everOpened = true; keyRefused = false;/, "an opened socket keeps it and clears the refused-key banner");
   assert.match(appSource, /reconnectTimer = setTimeout\(connect, reconnectDelay\)/, "the reconnect backoff stays");
 
   assert.match(appSource, /new WebSocket\(`ws:\/\/\$\{location\.host\}\/\?key=\$\{encodeURIComponent\(key\)\}`\)/, "the socket connects with ?key=");
-  assert.match(appSource, /getAppKey\(\)\.then\(\(key\) => \{ if \(ticket === connectTicket\) openSocket\(key\); \}\)/, "the socket is opened with the resolved key");
+  assert.match(appSource, /getAppKey\(\)\.then\(\(key\) => \{\n      if \(ticket !== connectTicket \|\| keyRefused\) return;\n      if \(key\) openSocket\(key\);/, "only a current, unrefused connection opens with its resolved key");
+  assert.match(appSource, /else \{ keyRefused = true; connState = "off"; renderConn\(\); \}/, "an empty key shows the launch-link instruction instead of opening a socket");
   const rawFetches = [...appSource.matchAll(/(?<![\w.])fetch\(/g)];
   assert.equal(rawFetches.length, 1, "the only plain fetch( is the one inside keyedFetch");
   for (const route of ["/api/paste-image", "/api/paste-file"]) assert.ok(appSource.includes(`await keyedFetch("${route}",`), `${route} goes through keyedFetch`);
@@ -137,7 +141,7 @@ test("the permission copy is honest per leader CLI: only Claude promises to ask 
   const copy = (id: string, cli: string) => modes.find(([mode]) => mode === id)![2]("Atlas", cli);
   assert.equal(copy("ask", "claude"), "Atlas asks before changing any file or running a command");
   assert.equal(copy("accept", "claude"), "Edits go through, commands still ask");
-  assert.equal(copy("plan", "claude"), "Reads and plans, changes nothing");
+  assert.equal(copy("plan", "claude"), "Reads files, searches and writes a plan. File edits and commands are refused, and crew work does not start. Other tools, such as MCP tools, can still run");
   for (const cli of ["codex", "opencode"]) {
     assert.doesNotMatch(copy("ask", cli), /asks before changing any file/, `${cli} Ask`);
     assert.doesNotMatch(copy("plan", cli), /changes nothing/i, `${cli} Plan`);

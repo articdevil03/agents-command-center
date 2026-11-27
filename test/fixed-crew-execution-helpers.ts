@@ -1,5 +1,6 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
-import { writeFileSync, readFileSync, appendFileSync, existsSync } from "node:fs";
+import { writeFileSync, readFileSync, appendFileSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { boot, client, RUN_END_MS, type BootOptions } from "./pack18-harness.ts";
 import { importWithTempDataRoot } from "./temp-root.ts";
@@ -11,13 +12,16 @@ import { EventEmitter, once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { waitForServerStart } from "./server-start.ts";
 import { attachCrashCatcher } from "./crash-catcher.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 lowerOwnPriority();
 const serverPreload = process.env.CC_FCX_SERVER === "1" || process.env.CC_FCX_TREE_BOUNDARY === "1";
 const injectedTree = process.env.CC_FCX_TREE_BOUNDARY === "1";
+const isolatedReceiptDir = process.env.CC_DATA_DIR ? join(process.env.CC_DATA_DIR, "logs") : null;
 // Explicit process-list boundary for the owned, finite fake CLIs. The sandbox
 // cannot list descendants from the server child. This is injected evidence,
 // never a claim that the operating system confirmed a real tree here.
 if (process.env.CC_FCX_TREE_BOUNDARY === "1") setProcessTreeForTests(createTreeTracker({
+  registryDir: () => isolatedReceiptDir,
   list: async () => {
     if (existsSync(join(process.env.CC_DATA_DIR!, "..", "unknown-tree"))) throw new Error("Injected unknown descendants");
     return [];
@@ -28,6 +32,15 @@ if (serverPreload) {
   // actual ChildProcess handles created by THIS fake server, never PID matches.
   const spawn = childProcess.spawn, owned = new Map<number, ReturnType<typeof spawn>>();
   childProcess.spawn = ((program: string, args: any, options: any) => {
+    const inputOptions = Array.isArray(args) ? options : args;
+    if (inputOptions?.env && !inputOptions.env.CC_DATA_DIR) {
+      // Server instrumentation must not bootstrap server modules inside a fake CLI.
+      const env = { ...inputOptions.env };
+      env.NODE_OPTIONS = (env.NODE_OPTIONS ?? "").replace(/(?:^|\s)--import(?:=|\s+)\S*\/(?:fixed-crew-execution-helpers|pack26-review1-run2-preload)\.ts(?=\s|$)/g, " ").trim();
+      delete env.CC_FCX_SERVER; delete env.CC_FCX_TREE_BOUNDARY; delete env.CC_FCX_GIT_BOUNDARY;
+      if (Array.isArray(args)) options = { ...inputOptions, env };
+      else args = { ...inputOptions, env };
+    }
     if (injectedTree && /(?:^|[\\/])taskkill(?:\.exe)?$/i.test(program)) {
       const target = owned.get(Number(args[args.indexOf("/pid") + 1]));
       const result = new EventEmitter();
@@ -38,15 +51,22 @@ if (serverPreload) {
     }
     const temp = join(process.env.CC_DATA_DIR!, "..");
     const cli = ["codex", "claude", "opencode"].find((name) => program.startsWith(`"${join(temp, "bin", `${name}.cmd`)}" `));
-    if (cli) {
-      const env = args.env ?? {};
+    const env = args.env ?? {};
+    const recordSpawn = (input = {}) => {
       appendFileSync(join(temp, "spawn-observed.jsonl"), JSON.stringify({ program, shell: args.shell, windowsHide: args.windowsHide ?? false,
-        cwd: args.cwd, briefPath: env.CC_BRIEF_PATH, tokenPresent: !!env.CC_CREW_TOKEN, crewUrlPresent: !!env.CC_CREW_URL,
-        mcpPresent: !!env.CC_MCP_CONFIG, opencodeConfigPresent: !!env.OPENCODE_CONFIG_CONTENT }) + "\n");
-    }
+        cwd: args.cwd, tempEnv: { TEMP: env.TEMP, TMP: env.TMP, TMPDIR: env.TMPDIR }, briefPath: env.CC_BRIEF_PATH, tokenPresent: !!env.CC_CREW_TOKEN, crewUrlPresent: !!env.CC_CREW_URL,
+        mcpPresent: !!env.CC_MCP_CONFIG, opencodeConfigPresent: !!env.OPENCODE_CONFIG_CONTENT, ...input }) + "\n");
+    };
     // Start the fixture itself as the owned child. A cmd wrapper would leave
     // an untracked fake grandchild when a RED assertion stops the test early.
     const child = cli && injectedTree ? spawn(process.execPath, [join(temp, "worker.cjs"), cli], { ...args, shell: false }) : spawn(program, args, options);
+    if (cli === "claude") {
+      const end = child.stdin!.end.bind(child.stdin);
+      child.stdin!.end = ((...input: any[]) => {
+        recordSpawn({ stdin: Buffer.from(input[0]).toString("utf8"), stdinEnded: true });
+        return (end as any)(...input);
+      }) as typeof child.stdin.end;
+    } else if (cli) recordSpawn();
     if (child.pid) {
       const log = (event: string) => appendFileSync(join(temp, "children.jsonl"), JSON.stringify({ event, pid: child.pid, worker: !!cli }) + "\n");
       log("start"); owned.set(child.pid, child);
@@ -113,6 +133,11 @@ if (serverPreload) process.on("message", (message: any) => {
         }
         return store.apply(expected, event, actor);
       } });
+    } else if (message.fcxControl === "plan-run") {
+      // `messages` (role, text pairs) is chat noise written before planning; the task never reads the chat, and the tests prove it.
+      for (const [role, text] of message.messages ?? [["user", message.text]]) state.chatStore.appendMessage(tabId, role, text);
+      value = await modules.tools.launchFixedAction({ tabId, instance: state.leaderInstances.get(tabId)!, sessionId: "owner-plan-fixture" },
+        null, "planning", message.text);
     } else if (message.fcxControl === "defaults") {
       state.fixedLeaderSettings.set(tabId, "previous-default-version");
     } else if (message.fcxControl === "environment") {
@@ -140,6 +165,12 @@ if (process.env.CC_FCX_GIT_BOUNDARY === "1") {
     appendFileSync(join(folder, "..", "git-observed.jsonl"), JSON.stringify(args) + "\n");
     const settingsPath = join(folder, "..", "git-options.json");
     const settings = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
+    if (settings.removeOwnerRelease) {
+      const release = settings.removeOwnerRelease;
+      if (!release.startsWith(join(folder, "..", "data", "logs")) && !release.startsWith(join(dataDir, "logs"))) throw new Error("Fixture release path is outside its data root");
+      unlinkSync(release); delete settings.removeOwnerRelease;
+      writeFileSync(settingsPath, JSON.stringify(settings));
+    }
     if (args[0] === "rev-parse") return args[1] === "--is-inside-work-tree" ? "true" : String.fromCharCode(97 + commits).repeat(40);
     if (args[0] === "symbolic-ref") return "refs/heads/main\n";
     if (args[0] === "remote") return args[1] === "get-url" ? "https://example.invalid/repo\n" : "origin\n";
@@ -156,7 +187,7 @@ if (process.env.CC_FCX_GIT_BOUNDARY === "1") {
 export const assignment = { cli: "codex" as const, model: "gpt-6.1-sol", effort: "medium" };
 export const plan = (high = false) => ({ id: "pack", scope: "Change the owned file", criteria: ["File is correct"],
   blocks: [{ id: "one", scope: "File", paths: ["owned.txt"] }], risk: { level: high ? "high" : "small", reason: "Contained file", paths: ["owned.txt"], verification: ["focused"] },
-  visibleWork: false, large: false, integration: false, design: false, paths: ["owned.txt"], consumers: [], sharedInputs: [], checks: ["focused"], shipping: ["commit"], reviewReason: "Fresh independent review" });
+  visibleWork: false, large: false, integration: false, design: false, paths: ["owned.txt"], consumers: [], sharedInputs: [], checks: ["focused"], shipping: ["commit"], flagReasons: { visibleWork: "Whether the work is visible", large: "Contained scope", integration: "Declared reach", design: "Whether design is needed" }, reviewReason: "Fresh independent review" });
 export function fixedTab(work: string, assignments: Record<string, any> = {}) {
   const tab = modules.config.defaultWorkspaces(work).projects[0].tabs[0]; tab.id = "fixed";
   for (const slot of Object.keys(tab.fixedCrew!.preferences)) tab.fixedCrew!.preferences[slot as keyof typeof tab.fixedCrew.preferences] = { assignment: assignments[slot] === undefined ? assignment : assignments[slot], source: "user" };
@@ -164,10 +195,10 @@ export function fixedTab(work: string, assignments: Record<string, any> = {}) {
 }
 const WORKER = `
 const fs = require('fs'), path = require('path'), os = require('os');
-const brief = fs.readFileSync(process.env.CC_BRIEF_PATH, 'utf8');
+const brief = fs.readFileSync(process.argv[2] === 'claude' ? 0 : process.env.CC_BRIEF_PATH, 'utf8');
 const base = path.resolve(process.cwd(), '..');
 const options = JSON.parse(fs.readFileSync(path.join(base, 'worker-options.json'), 'utf8'));
-const observation = { pid: process.pid, priority: os.getPriority(), bridge: process.env.CC_CREW_URL ?? null,
+const observation = { tempEnv: { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR }, pid: process.pid, priority: os.getPriority(), bridge: process.env.CC_CREW_URL ?? null,
   tokenPresent: !!process.env.CC_CREW_TOKEN, mcp: process.env.CC_MCP_CONFIG ?? null,
   opencodeConfigPresent: !!process.env.OPENCODE_CONFIG_CONTENT, briefPath: process.env.CC_BRIEF_PATH, brief };
 fs.writeFileSync(path.join(base, 'worker-observed.json'), JSON.stringify(observation));
@@ -181,10 +212,13 @@ const report = { version: 1, runId, taskId, planVersion, evidence: ['owned.txt']
 if (options.finding) report.findings = [{ id: 'finding', executionId: runId, text: 'Optional wording', real: true, minimal: true }];
 const text = 'CC_REPORT_BEGIN\\n' + JSON.stringify(report) + '\\nCC_REPORT_END\\n';
 const emit = () => { if (options.write) fs.writeFileSync(path.join(process.cwd(), 'owned.txt'), options.write); process.stdout.write(process.argv[2] === 'claude' ? JSON.stringify({ type: 'assistant', message: { content: [{type: 'text', text}] } }) + '\\n' : text); if (options.duplicate) process.stdout.write(options.duplicate === 'different' ? 'CC_REPORT_BEGIN\\n' + JSON.stringify({ ...report, evidence: [] }) + '\\nCC_REPORT_END\\n' : text); process.exitCode = options.exit ?? 0; };
-setTimeout(emit, Math.min(options.delay ?? 5, 15000));
+if (options.hold) {
+  const poll = setInterval(() => { if (fs.existsSync(path.join(base, 'release-worker'))) { clearInterval(poll); clearTimeout(limit); emit(); } }, 10);
+  const limit = setTimeout(() => { clearInterval(poll); process.stderr.write('Controlled worker release missing\\n'); process.exitCode = 1; }, 15000);
+} else setTimeout(emit, Math.min(options.delay ?? 5, 15000));
 `;
 // Native replay (outside sandbox): fixedServer({ nativeProcess: true }). Keeps controls/data isolation, substitutes neither process lists nor taskkill nor worker transport.
-export async function fixedServer(options: { assignments?: Record<string, any>; high?: boolean; extra?: BootOptions["extra"]; env?: BootOptions["env"]; git?: boolean; gitProcess?: boolean; shipping?: string[]; secondTab?: boolean; nativeProcess?: boolean } = {}) {
+export async function fixedServer(options: { assignments?: Record<string, any>; high?: boolean; extra?: BootOptions["extra"]; env?: BootOptions["env"]; git?: boolean; gitProcess?: boolean; shipping?: string[]; secondTab?: boolean; nativeProcess?: boolean; crewOnly?: boolean } = {}) {
   const env = { CC_FCX_SERVER: "1", CC_FCX_TREE_BOUNDARY: options.nativeProcess ? "0" : "1", CC_FCX_GIT_BOUNDARY: options.git ? "1" : "0",
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${new URL("./fixed-crew-execution-helpers.ts", import.meta.url).href}${options.gitProcess ? ` --import ${new URL("./pack26-review1-run2-preload.ts", import.meta.url).href}` : ""}`, ...options.env };
   const server = await boot({ fakeLeader: true, env, tabs: (work) => {
@@ -192,6 +226,8 @@ export async function fixedServer(options: { assignments?: Record<string, any>; 
     const fixed = fixedTab(work, options.assignments);
     return options.secondTab ? [fixed, { ...fixedTab(work, options.assignments), id: "fixed-second", name: "Second fixed" }] : [fixed];
   }, extra(paths) {
+    // Crew execution needs Codex startup; the guard control test leaves the default ON.
+    if (options.crewOnly !== true) disableFixtureCrewOnly(paths.data, options.secondTab ? ["fixed", "fixed-second"] : ["fixed"]);
     if (options.env?.PATH) env.PATH = `${paths.bin};${options.env.PATH}`;
     writeFileSync(join(paths.temp, "worker.cjs"), WORKER);
     writeFileSync(join(paths.temp, "worker-options.json"), JSON.stringify({ plan: plan(options.high) }));
@@ -268,11 +304,17 @@ export async function fixedServer(options: { assignments?: Record<string, any>; 
   const observation = (runId: string, tabId = "fixed") => {
     const execution = journal(tabId).executions.find((entry: any) => entry.id === runId);
     const briefPath = execution?.logPath?.replace(/\.log$/, ".brief.txt");
-    return rows("worker-observed.jsonl").find((entry: any) => entry.briefPath === briefPath);
+    if (!briefPath || !existsSync(briefPath)) return undefined;
+    const brief = readFileSync(briefPath, "utf8");
+    const observed = rows("worker-observed.jsonl").find((entry: any) => entry.briefPath === briefPath || entry.briefPath === undefined && entry.brief === brief);
+    return observed && { ...observed, artifactPath: briefPath };
   };
   const spawnCapture = (runId: string, tabId = "fixed") => {
     const logPath = journal(tabId).executions.find((entry: any) => entry.id === runId)?.logPath;
-    return rows("spawn-observed.jsonl").find((entry: any) => entry.briefPath === logPath?.replace(/\.log$/, ".brief.txt"));
+    const briefPath = logPath?.replace(/\.log$/, ".brief.txt");
+    if (!briefPath || !existsSync(briefPath)) return undefined;
+    const brief = readFileSync(briefPath, "utf8");
+    return rows("spawn-observed.jsonl").find((entry: any) => entry.briefPath === briefPath || entry.stdin === brief);
   };
   const assist = (slot: string, brief = "Read and report", tabId = "fixed") => control("assist", { tabId, slot, brief, expected: expected(tabId) });
   const planning = async (tabId = "fixed") => {
@@ -286,14 +328,26 @@ export async function fixedServer(options: { assignments?: Record<string, any>; 
     assert.equal(accepted.ok, true, accepted.text);
     return accepted.value;
   };
-  const approve = async (tabId = "fixed") => {
+  const approve = async (tabId = "fixed", shipping?: string[]) => {
     c!.send({ type: "selectTab", tabId });
     await c!.wait(() => c!.state().selectedTabId === tabId, "approval tab selected");
     const t = task(tabId); assert.ok(t);
     const id = `approval-${tabId}-${t.recordRevision}`;
-    c.send({ type: "approveFixedPlan", tabId, requestId: id, ...expected(tabId) });
+    let shippingFields = {};
+    if (shipping) {
+      c.send({ type: "getFixedTask", tabId, requestId: `${id}-offer` });
+      const reply = await c.wait(() => c.messages.find((m) => m.requestId === `${id}-offer`), "server shipping offer");
+      assert.equal(reply.type, "fixedTask", JSON.stringify(reply));
+      shippingFields = { shipping, offerDigest: reply.shippingOffer.digest };
+    }
+    const from = c.messages.length;
+    c.send({ type: "approveFixedPlan", tabId, requestId: id, ...expected(tabId), ...shippingFields });
     const result = await c.wait(() => c.messages.find((m) => m.requestId === id), "owner plan approval");
     assert.equal(result.type, "fixedTaskResult", JSON.stringify(result));
+    // The app sends the Leader one notice turn after an approval. A real owner waits for that reply before the next action.
+    assert.match(result.approvalNotice, /^Approval saved\./);
+    if (/stays idle/.test(result.approvalNotice)) await c.wait(() => c.messages.slice(from).find((m) => m.type === "chatDone" && m.tabId === tabId), "approval notice answered");
+    return result;
   };
   const action = (kind: string, extras = {}, tabId = "fixed") => tool("request_task_action", { expected: expected(tabId), kind, brief: `Perform ${kind}`, ...extras }, tabId);
   const verify = (runId: string, checkName: string | null = null, tabId = "fixed") => tool("verify_task_evidence", { expected: expected(tabId), runId, checkName }, tabId);

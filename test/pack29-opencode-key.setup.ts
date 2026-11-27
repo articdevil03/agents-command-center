@@ -1,3 +1,4 @@
+import { fixture } from "./pack29-cli-install.setup.ts";
 import { modelOutput } from "./opencode-models.setup.ts";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
@@ -5,7 +6,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { fixture } from "./pack29-cli-install.setup.ts";
 import { SettingsService } from "../server/settings/service.ts";
 import { openCodeCredentialSource } from "../server/settings/cli-auth.ts";
 import { parseVersion } from "../server/settings/parse.ts";

@@ -7,6 +7,7 @@ import { ownedTemp, testPlan } from "./pack26-review1-run2-helpers.ts";
 import { loadFixed, source, connect } from "./round2-helpers.ts";
 import { fixedDependencies } from "./round2-fixed-deps.ts";
 import { setEnv } from "./temp-root.ts";
+import { shippingOffer } from "../server/fixed-crew/task-shipping.ts";
 import type { GitCommandResult } from "../server/fixed-crew/git-process.ts";
 import { runLeaderTool } from "../server/leader-tools.ts";
 
@@ -43,7 +44,8 @@ async function fixture(t: any, prepare: (git: (...args: string[]) => string, wor
   let request = 0;
   const expected = () => { const task = store.get(tab.id); return { tabId: tab.id, taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision, requestId: `request-${++request}` }; };
   const apply = (event: any, actor = store.actor("leader", "test-leader")) => store.apply(expected(), event, actor);
-  apply({ type: "approvePlan" }, store.actor("owner"));
+  const offer = await shippingOffer(tab.id, work);
+  apply({ type: "approvePlan", shipping: ["commit", "push"], offerDigest: offer.digest, shippingOffer: offer }, store.actor("owner"));
   const action = (kind: string) => ({ kind, route: "normal", change: "none" });
   function reviewed() {
     for (const kind of ["build", "check", "review"]) {

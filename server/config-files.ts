@@ -1,3 +1,4 @@
+import { DATA_FOLDERS } from "./data-layout.ts";
 import { readFileSync, mkdirSync, mkdtempSync, linkSync, lstatSync, readdirSync, rmSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -7,7 +8,7 @@ import { isSafeSeatId } from "./process.ts";
 
 export const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 export const dataRoot = resolveDataRoot(process.env, repoRoot);
-export const configDir = join(dataRoot, "config");
+export const configDir = join(dataRoot, DATA_FOLDERS.config);
 export const workspacesPath = join(configDir, "workspaces.json");
 export const projectsPath = join(configDir, "projects.json");
 export const clientPrefsPath = join(configDir, "client-prefs.json");

@@ -1,3 +1,5 @@
+import "./pack-b-isolation.ts";
+import { buildLeaderOptions } from "../server/leader/claude-options.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { stripTypeScriptTypes } from "node:module";
@@ -16,7 +18,7 @@ export function loadLeaderHarness(query: (args: any) => any, env: Record<string,
     .replace(/^export\s*\{[^}]*\}\s*from\s+["'][^"']+["'];\r?\n/gm, "")
     .replaceAll("export function", "function");
   return runInNewContext(`${leaderSource}; createLeader`, {
-    ...path, ...leaderCommon, isInsideFolder, isFullyQualified, leaderChildEnv, homedir,
+    buildLeaderOptions, ...path, ...leaderCommon, isInsideFolder, isFullyQualified, leaderChildEnv, homedir,
     process: { env },
     AbortController,
     readFileSync,

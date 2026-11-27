@@ -1,3 +1,6 @@
+import { assertModelEligible, modelEligibility } from "../fixed-crew/model-eligibility.ts";
+import { executionJournal } from "../fixed-crew/task-execution.ts";
+import { dataRoot } from "./state.ts";
 import { cliAvailability } from "../settings/cli-availability.ts";
 import { buildClis, CLAUDE_MODEL_INFO, OPENCODE_MODEL_INFO, OPENCODE_MODEL_SUGGESTIONS, fixedCrewRecovery, writeWorkspaces, type WorkspaceTab, type Workspaces } from "../config.ts";
 import { effortChoices, independenceNotice, type AssignmentCatalogue } from "../fixed-crew/assignment.ts";
@@ -24,8 +27,9 @@ type Dependencies = {
   announce: () => void;
 };
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-function manualAvailable(assignment: Assignment | null, catalogue: AssignmentCatalogue, previous?: Assignment | null): void {
+function manualAvailable(assignment: Assignment | null, catalogue: AssignmentCatalogue, previous?: Assignment | null, slot: FixedSlot = "leader"): void {
   if (!assignment) return;
+  assertModelEligible(assignment.cli, assignment.model, slot, catalogue);
   const cli = catalogue.clis.find((cli) => cli.id === assignment.cli && cli.installed === true);
   if (!cli) throw new Error("This CLI is unavailable. Refresh installed tools first");
   const saved = previous?.cli === assignment.cli && previous.model === assignment.model ? previous : undefined;
@@ -86,7 +90,7 @@ export function createFixedCrewService(deps: Dependencies) {
         knownSlot(slot);
         if (action === "setCrewAssignment" || action === "clearCrewAssignment") {
           next = setCrewAssignment(tab.fixedCrew!, slot, action === "clearCrewAssignment" ? null : value);
-          manualAvailable(next.preferences[slot].assignment, deps.catalogue(), tab.fixedCrew!.preferences[slot].assignment);
+          manualAvailable(next.preferences[slot].assignment, deps.catalogue(), tab.fixedCrew!.preferences[slot].assignment, slot);
         } else next = setCrewRoleExtra(tab.fixedCrew!, slot, action === "resetCrewRoleExtra" ? "" : value);
       }
       checkChanges(tab, next);
@@ -95,7 +99,7 @@ export function createFixedCrewService(deps: Dependencies) {
     },
     preview(choices: unknown, auto: unknown) {
       const next = creationCrew(choices, auto, deps.catalogue());
-      for (const { slot } of FIXED_CREW) if (next.preferences[slot].source === "user") manualAvailable(next.preferences[slot].assignment, deps.catalogue());
+      for (const { slot } of FIXED_CREW) if (next.preferences[slot].source === "user") manualAvailable(next.preferences[slot].assignment, deps.catalogue(), undefined, slot);
       return next;
     },
     refresh() {
@@ -111,8 +115,8 @@ export function createFixedCrewService(deps: Dependencies) {
     },
   };
 }
-export function fixedCatalogue(): AssignmentCatalogue {
-  return { clis: buildClis((cli) => cliAvailability(cli, settingsService.state), eligibleAcpClis(acpClis, settingsService.state)), opencodeSuggestions: OPENCODE_MODEL_SUGGESTIONS, opencodeModelInfo: OPENCODE_MODEL_INFO, claudeModels: CLAUDE_MODEL_INFO };
+export function fixedCatalogue(availability = true): AssignmentCatalogue {
+  return { clis: buildClis((cli) => availability ? cliAvailability(cli, settingsService.state) : null, availability ? eligibleAcpClis(acpClis, settingsService.state) : []), opencodeSuggestions: OPENCODE_MODEL_SUGGESTIONS, opencodeModelInfo: OPENCODE_MODEL_INFO, claudeModels: CLAUDE_MODEL_INFO };
 }
 export const fixedCrewService = createFixedCrewService({
   workspace: () => workspaces, selectedTabId: () => selectedTabId, catalogue: fixedCatalogue,
@@ -127,7 +131,7 @@ export function fixedTab(id: string, name: string, folder: string, message: any)
 }
 const OLD_MESSAGES = new Set(["updateSeat", "setSetup", "useSetup", "saveSetup", "approveLook", "advanceStep", "reviewFindings", "finishFix", "reviewClean", "selectFixer", "testGatedLaunch"]);
 export function assertFixedCrewMessageAllowed(message: any): void {
-  const taskAction = ["approveFixedPlan", "approveFixedRough", "requestFixedTaskAction"].includes(message.type);
+  const taskAction = ["approveFixedPlan", "approveFixedRough", "requestFixedTaskAction", "discardFixedPlan"].includes(message.type);
   if (taskAction) assertTaskRecoveryReady();
   const changesWorkspace = ["completeFirstRun", "skipFirstRun", "addProject", "renameProject", "removeProject", "addTab", "renameTab", "removeTab", "changeFolder", "changeProjectFolder",
     "setCrewAssignment", "clearCrewAssignment", "autoAssignCrew", "setCrewModelForAll", "setCrewRoleExtra", "resetCrewRoleExtra", "updateSeat", "setSetup", "useSetup", "saveSetup", "removeSetup",
@@ -142,15 +146,39 @@ export function fixedCrewState(tab: WorkspaceTab) {
   let fixed: FixedCrew;
   try { fixed = fixedCrewOf(tab); }
   catch { return { fixedCrew: { version: tab.fixedCrew?.version ?? null, unavailable: true, notice: "This crew requires a newer version of Command Center or valid saved data" } }; }
+  const catalogue = fixedCatalogue();
+  let actualReviews: ReturnType<typeof actualReviewPairs> = [];
+  let actualReviewsState: { status: "known" | "unknown"; reason?: string } = { status: "known" };
+  try { actualReviews = actualReviewPairs(tab.id); }
+  catch { actualReviewsState = { status: "unknown", reason: "Actual review history is unavailable." }; }
   return { fixedCrew: { ...fixed, assignmentsDigest: assignmentsDigest(fixed), notice: fixedCrewRecovery(tab.id),
     busy: Object.fromEntries(FIXED_CREW.map(({ slot }) => [slot, seatIsWorking(tab.id, slot) || savingTabs.has(tab.id)
       || [...runContexts.values()].some((context) => context.tabId === tab.id && context.slot === slot)
       || (slot === "leader" && (activeLeaderTurns.has(tab.id) || hasPendingApproval(tab.id)))])),
-    notices: Object.fromEntries(FIXED_CREW.filter((seat) => seat.reviews).map((seat) => [seat.slot, independenceNotice(fixed.preferences[seat.reviews!].assignment, fixed.preferences[seat.slot].assignment)])),
+    actualReviews, actualReviewsState,
+    readiness: Object.fromEntries(FIXED_CREW.map(({ slot }) => {
+      const assignment = fixed.preferences[slot].assignment;
+      const eligibility = assignment ? modelEligibility(assignment.cli, assignment.model, slot, catalogue)
+        : { status: "unassigned", reason: "No suitable model is assigned to this position. Choose a model in Settings." };
+      const installed = assignment && catalogue.clis.some((cli) => cli.installed === true && cli.id === assignment.cli);
+      return [slot, { ...eligibility, ...(!installed && assignment ? { reason: "This CLI is unavailable. Refresh installed tools first." } : {}), ready: !!installed && eligibility.status !== "known-incompatible" }];
+    })),
+    notices: Object.fromEntries(FIXED_CREW.filter((seat) => seat.reviews).map((seat) => [seat.slot, { basis: "configured", writer: fixed.preferences[seat.reviews!].assignment, reviewer: fixed.preferences[seat.slot].assignment, ...independenceNotice(fixed.preferences[seat.reviews!].assignment, fixed.preferences[seat.slot].assignment) }])),
   } };
 }
 export function validateFixedCreationMessage(message: any): void {
   const common = ["type", "requestId", "name", "folder", "tabId", "projectOnly", "fixedCrewVersion", "crewChoices", "autoAssign"];
   const allowed = message.type === "addProject" ? [...common, "id", "tabFolder"] : [...common, "projectId"];
   exactKeys(message, allowed);
+}
+
+export function actualReviewPairs(tabId: string) {
+  const runs = executionJournal(dataRoot, tabId).executions;
+  return runs.flatMap((review, index) => ["review", "final"].includes(review.kind) ? [{
+    basis: "actual" as const, executionId: review.id, taskId: review.taskId, reviewerSlot: review.selectedSlot,
+    reviewer: review.assignment, writers: runs.slice(0, index).filter((run) => run.taskId === review.taskId
+      && FIXED_CREW.find((seat) => seat.slot === run.role)?.canWrite).map((run) => ({
+        executionId: run.id, assignment: run.assignment, ...independenceNotice(run.assignment, review.assignment),
+      })),
+  }] : []);
 }

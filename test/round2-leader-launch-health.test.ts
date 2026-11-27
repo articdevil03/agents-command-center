@@ -17,12 +17,13 @@ test("leaderLaunchSeat: the durable launch brake counts every leader start and s
   assert.equal(server.executionJournal(server.testRoot, "alpha-dev").activeExecutionId, null, "the refused ninth launch left no reservation");
 });
 
-test("leaderLaunchSeat: a real reviewer launch still builds a read-only Codex command", async () => {
+test("leaderLaunchSeat: a real read-only reviewer receives a Codex sandbox for managed scratch", async () => {
   const server = await loadFixed({ skipHealth: true }), runner = loadRunnerHarness();
   const started = await startHelper(server, "alpha-dev", "helper", "review the change");
   const run = server.launched[0].run;
   assert.equal(run.runId, started.runId);
   assert.equal(run.canWrite, false);
+  assert.equal(run.scratchTemp, path.join(server.fixtureFolders["alpha-dev"], ".command-center-scratch", "alpha-dev", run.runId, "temp"));
   assert.match(runner.buildCommand(run, path.join(server.testRoot, "logs", "review.brief.txt")), /--sandbox read-only/);
   await endRun(server, run.runId);
 });

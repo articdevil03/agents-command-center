@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -35,7 +36,7 @@ test("Codex leader: deltas reach chatDelta, reasoning does not, the turn ends on
     assert.deepEqual([usage.modelId, usage.contextTokens, usage.contextWindow, usage.costUsd], ["gpt-6-sol", 1000, 258000, null]);
     const entries = h.cliEntries();
     const thread = entries.find((e) => e.method === "thread/start").params;
-    assert.deepEqual(thread.dynamicTools.map((t: any) => t.name).sort(), ["accept_planner_report", "begin_planning", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "reconcile_task_execution", "request_task_action", "verify_task_evidence"]);
+    assert.deepEqual(thread.dynamicTools.map((t: any) => t.name).sort(), ["accept_planner_report", "begin_planning", "create_task_from_owner_scope", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "propose_memory_change", "propose_work_rule_change", "read_memory", "reconcile_task_execution", "request_task_action", "submit_handover", "verify_task_evidence"]);
     assert.equal(thread.dynamicTools.find((t: any) => t.name === "begin_planning").inputSchema.properties.brief.type, "string");
     assert.equal(thread.cwd, h.work);
     const turn = entries.find((e) => e.method === "turn/start").params;
@@ -177,6 +178,7 @@ test("Codex leader: Stop answers every open request, denies the approval and kil
     await h.wait(() => h.turnEnded(start).some((m) => m.type === "chatError"), "turn stopped");
     // The CLI got a decline for its request (not silence) and an interrupt for the turn, before the kill.
     await h.wait(() => h.cliEntries().some((e) => e.response >= 1000 && e.result?.decision === "decline"), "decline written");
+    await h.wait(() => h.cliEntries().some((e) => e.method === "turn/interrupt"), "the turn was interrupted");
     assert.ok(h.cliEntries().some((e) => e.method === "turn/interrupt"), "the turn was interrupted");
     await h.wait(() => !h.pidAlive(pid), "child killed");
     assert.equal(h.tab().derived.leaderTurnActive, false);

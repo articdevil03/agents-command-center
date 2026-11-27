@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -220,7 +221,7 @@ test("folder busy on a queued message: the dialog names the activity, the messag
     assert.equal("confirmBusy" in auto, false, "the automatic send never confirms for the person");
     await deliver(ev, { type: "folderBusy", action: "chat", tabId: tabA, requestId: auto.requestId, items: [{ tool: "Codex", agoSeconds: 20 }] });
     await waitFor(`(${dialog})!==null`, "the dialog");
-    assert.equal((await ev(dialog)).title, "Another agent is working in this folder");
+    assert.equal((await ev(dialog)).title, "Another agent is working in this folder or a related one");
     assert.deepEqual((await queueOf(ev)).map((item) => [item.text, item.go]), [["careful", "Send"]], "the message stays in the queue");
     await ev(`document.querySelector("#confirmCancel").click();true`);
     await waitFor(`(${dialog})===null`, "the dialog closes");

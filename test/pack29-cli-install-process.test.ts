@@ -1,3 +1,4 @@
+import { fixture, injectedRunner } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -6,7 +7,6 @@ import { CLI_CATALOG } from "../server/settings/cli-catalog.ts";
 import { checkInstallPrerequisites, INSTALL_OUTPUT_CAP, runInstallRecipe } from "../server/settings/cli-installers.ts";
 import { windowsPowerShellPath, windowsSystem32 } from "../server/leader-common/cli-path.ts";
 import { setProcessTreeForTests } from "../server/leader-common/process-tree.ts";
-import { fixture, injectedRunner } from "./pack29-cli-install.setup.ts";
 
 test("every real catalog recipe dispatches exact fixed argv through production runner", async () => {
   const entries = CLI_CATALOG.filter((entry) => entry.recipe && entry.id !== "opencode" && entry.id !== "copilot");

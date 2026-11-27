@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -30,7 +31,7 @@ async function scenario(mode: PermissionMode, body: (run: (steps: unknown[], ask
   const errors: string[] = [];
   const leader = createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, folder, {
     onDelta() {}, onUsage() {}, onDone() { finished++; }, onError(message) { errors.push(message); },
-  }, {
+  }, { crewOnly: () => false, 
     mode, savedAsks: () => savedAsks, ask: async () => { asks++; return answer; },
     bridge: { url: `http://127.0.0.1:${(bridge.address() as { port: number }).port}/mcp`, token: "synthetic-bridge-token" },
     spawnFn: (command, options) => { child = spawnFakeLeaderCli(command, { ...options, env: { ...options.env, FAKE_LEADER_LOG: log, FAKE_OPENCODE_PATCH_DELAY_MS: String(patchDelay) } }); return child; },
@@ -102,14 +103,19 @@ test("failed PATCH restores Bypass for the following request", { timeout: 30_000
   const originalFetch = globalThis.fetch;
   let patches = 0;
   t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    if (init?.method === "PATCH") { patches++; return Promise.resolve(new Response("{}", { status: 500 })); }
+    if (init?.method === "PATCH") {
+      patches++;
+      const permission = JSON.parse(String(init.body)).permission;
+      if (permission.some((rule: any) => rule.permission === "*" && rule.action === "ask")) return Promise.resolve(new Response("{}", { status: 500 }));
+    }
     return originalFetch(input, init);
   });
   await scenario("bypass", async (run, leader) => {
     await run([{ say: "ready" }], 0, []);
     assert.equal(await leader.setPermissionMode!("ask"), false);
-    assert.equal(patches, 1, "failed PATCH was attempted");
+    assert.equal(patches, 2, "initial turn refresh and failed mode PATCH were attempted");
     assert.equal(leader.getPermissionMode!(), "bypassPermissions");
     await run([{ bash: "echo restored bypass" }], 0, ["once"]);
+    assert.equal(patches, 3, "following turn refreshes the restored Bypass policy");
   });
 });

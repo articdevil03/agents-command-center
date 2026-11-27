@@ -1,18 +1,22 @@
+import { DATA_FOLDERS } from "./data-layout.ts";
 import { createSecretStream } from "./leader-opencode/secret-stream.ts";
 import { secretVariants, redactSecrets } from "./secret-redaction.ts";
 import type { KeyLaunch } from "./settings/cli-key.ts";
 import { spawn, type ChildProcess } from "node:child_process";
-import { writeFileSync, mkdirSync, appendFileSync, unlinkSync } from "node:fs";
+import { writeFileSync, mkdirSync, appendFileSync, unlinkSync, existsSync, openSync, readSync, closeSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StringDecoder } from "node:string_decoder";
 import { setPriority, constants as osConstants } from "node:os";
-import { isValidModel, isValidEffort, isAcpKind, type SeatKind, type AcpKind } from "./config.ts";
+import { isAcpKind, type SeatKind, type AcpKind } from "./config.ts";
 import { formatExitMarker } from "./history.ts";
 import type { UsageDelta } from "./usage.ts";
 import { resolveDataRoot } from "./data-root.ts";
 import { describeSpawnError, leaderChildEnv, spawnAcpChild, watchProcessTree, withResolvedCli, type AcpSpawn, type LeaderCallbacks, type LeaderHandle, type TreeWatch } from "./leader-common.ts";
 import { createAcpLeader } from "./leader-acp.ts";
+import { deliverBrief } from "./runner/brief-input.ts";
+import { buildCommand, commandEnv } from "./runner/command.ts";
+export { buildCommand, commandEnv } from "./runner/command.ts";
 import { commandTimestamp, opencodeConfig } from "./runner-crew.ts";
 import { EXIT_DRAIN_MS, KILL_GRACE_MS, SWEEP_WAIT_MS, trackWorker, workerAdmissionClosed } from "./runner/lifecycle.ts";
 import {
@@ -21,11 +25,13 @@ import {
 } from "./agent-usage.ts";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-export const logsDir = join(resolveDataRoot(process.env, repoRoot), "logs");
+export const logsDir = join(resolveDataRoot(process.env, repoRoot), DATA_FOLDERS.logs);
 mkdirSync(logsDir, { recursive: true });
 
 export type RunnerRun = {
   runId: string;
+  tabId?: string;
+  taskId?: string | null;
   seatKey: string;
   slotId: string;
   name: string;
@@ -35,6 +41,7 @@ export type RunnerRun = {
   folder: string;
   canWrite: boolean;
   executionCapability?: "run-commands";
+  scratchTemp?: string;
   startedAt: number;
   // Claude only: the advisor model id (--advisor), checked against the Claude model list.
   advisor?: string;
@@ -63,49 +70,6 @@ type RunningEntry = { run: RunnerRun; proc: ChildProcess; cb: RunnerCallbacks; l
 const running = new Map<string, RunningEntry>();
 const bySeat = new Map<string, Set<string>>();
 const released = new Set<RunningEntry>();
-
-const CLAUDE_READ_ONLY_FLAGS = "--permission-mode plan --permission-prompts none --disallowedTools Bash,PowerShell,Edit,MultiEdit,Write,NotebookEdit";
-const CLAUDE_WRITE_FLAGS = "--permission-mode acceptEdits";
-const CLAUDE_CHECK_FLAGS = "--permission-mode default --allowedTools Bash,PowerShell --disallowedTools Edit,MultiEdit,Write,NotebookEdit";
-
-
-// The folder and the brief path travel in the environment, never on the command line: cmd expands %NAME% once and treats the result as plain
-// text, so ( ) & ^ % in a path need no escaping at all. ponytail: a path holding !x! is wrong, not unsafe, if cmd's DelayedExpansion registry flag is on.
-const BRIEF_VAR = "CC_BRIEF_PATH";
-const DIR_VAR = "CC_RUN_DIR";
-// A trailing backslash (a drive root such as D:\) is doubled so it cannot escape the closing quote of --dir "...".
-export function commandEnv(run: RunnerRun, briefPath: string): NodeJS.ProcessEnv {
-  return { [BRIEF_VAR]: briefPath, ...(run.cli === "opencode" ? { [DIR_VAR]: run.folder.replace(/\\+$/, (slashes) => slashes + slashes) } : {}) };
-}
-export function buildCommand(run: RunnerRun, briefPath: string): string {
-  if (!run.runId || !/^[A-Za-z0-9._-]+$/.test(run.runId)) throw new Error("buildCommand: unsafe run id");
-  if (!/^[A-Za-z0-9._-]+$/.test(run.seatKey)) throw new Error("buildCommand: unsafe seat key");
-  if (!isValidModel(run.cli, run.model)) throw new Error(`buildCommand: refusing invalid model for the ${run.name} position: ${run.model}`);
-  if (!isValidEffort(run.cli, run.effort, run.model)) throw new Error(`buildCommand: refusing invalid effort for the ${run.name} position: ${run.effort}`);
-  if (typeof run.canWrite !== "boolean") throw new Error("buildCommand: slot permission is required");
-  if (/[\u0000-\u001f\u007f"]/.test(run.folder)) throw new Error("buildCommand: refusing unsafe folder path");
-  if (/[\u0000-\u001f\u007f"]/.test(briefPath)) throw new Error("buildCommand: refusing unsafe brief path");
-  const instruction = `"Read the file at %${BRIEF_VAR}% and follow it exactly as your instructions."`;
-  switch (run.cli) {
-    case "claude": {
-      // Only a Claude run takes an advisor; a value that is not a Claude model throws, it is never put on the command line.
-      if (run.advisor !== undefined && !isValidModel("claude", run.advisor)) throw new Error(`buildCommand: refusing invalid advisor for the ${run.name} position: ${run.advisor}`);
-      const advisor = run.advisor !== undefined ? ` --advisor ${run.advisor}` : "";
-      const mode = run.canWrite ? CLAUDE_WRITE_FLAGS : run.executionCapability === "run-commands" ? CLAUDE_CHECK_FLAGS : CLAUDE_READ_ONLY_FLAGS;
-      const search = run.webSearch ? " --allowedTools WebSearch,WebFetch" : "";
-      return `claude -p ${instruction} --model ${run.model} --effort ${run.effort}${advisor} ${mode}${search} --output-format stream-json --verbose`;
-    }
-    case "codex": {
-      // --skip-git-repo-check: a tab folder that is not a git repo would otherwise make every Codex run stop at once ("Not inside a trusted directory").
-      return `codex ${run.webSearch ? "--search " : ""}exec --skip-git-repo-check --model ${run.model} -c model_reasoning_effort=${run.effort} --sandbox ${run.canWrite || run.executionCapability === "run-commands" ? "workspace-write" : "read-only"} ${instruction}`;
-    }
-    case "opencode":
-      return `opencode run --dir "%${DIR_VAR}%" -m ${run.model}${run.effort ? ` --variant ${run.effort}` : ""} --auto --print-logs ${instruction}`;
-    // An ACP CLI never gets a shell command (runSeat starts it as a process with an argument list); any other kind never gets a command made up for it.
-    default:
-      throw new Error(`No start command is available for the ${run.name} position. Choose its CLI in Settings.`);
-  }
-}
 
 function ownsRun(runId: string, entry: RunningEntry): boolean { return running.get(runId) === entry; }
 function removeRun(runId: string, entry: RunningEntry): void {
@@ -177,6 +141,13 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
       try { cb.onOutput(run, `\n[log] could not save this run's output to disk (${(err as Error).message}); History will be missing it\n`); } catch { /* the run still reports its end */ }
     }
   }
+  const stderrPath = `${logPath}.stderr`;
+  const stderrStream = createSecretStream(secrets, { onDelta: (text) => {
+    appendLog("");
+    cb.onOutput(run, text);
+    try { appendFileSync(stderrPath, text); }
+    catch (error) { appendLog(`\n[stderr log error] ${(error as Error).message}\n`); }
+  } });
   const stream = createSecretStream(secrets, { onDelta: (text) => { appendLog(text); cb.onOutput(run, text); } });
   function emit(text: string): void { if (text) stream.emitDelta(text); }
 
@@ -187,6 +158,11 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
     // The ACP CLI is spawned inside createAcpLeader (synchronously): its spawn is captured here so the run has a pid and can be stopped, swept and watched like any other.
     const started: { child: ChildProcess | null; error: Error | null } = { child: null, error: null };
     const acpSpawn: AcpSpawn = (program, args, options) => {
+      if (run.scratchTemp) {
+        const childEnv = { ...options.env };
+        for (const key of Object.keys(childEnv)) if (["temp", "tmp", "tmpdir"].includes(key.toLowerCase())) delete childEnv[key];
+        options = { ...options, env: { ...childEnv, TEMP: env.TEMP, TMP: env.TMP, TMPDIR: env.TMPDIR } };
+      }
       try { return (started.child = spawnFn === spawn ? spawnAcpChild(program, args, options) : (spawnFn as unknown as AcpSpawn)(program, args, options)); }
       catch (error) { started.error = error as Error; throw error; }
     };
@@ -202,16 +178,16 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
     };
     writeFileSync(briefPath, prompt, "utf8");
     leader = createAcpLeader({ model: "default", effort: "default" }, run.folder, events, {
-      cli: run.acp!, keyLaunch, denyPermissions: !run.canWrite, spawnFn: acpSpawn,
+      cli: run.acp!, keyLaunch, denyPermissions: !run.canWrite, spawnFn: acpSpawn, crewOnly: () => false,
     });
     if (!started.child) { leader.stop(); unlinkSync(briefPath); return { ok: false, error: redactSecrets(describeSpawnError(started.error ?? new Error(`${run.acp!.name} could not start`), run.folder), secrets) }; }
     proc = started.child;
   } else {
     writeFileSync(briefPath, prompt, "utf8");
-    proc = spawnFn(resolvedCommand, { shell: true, cwd: run.folder, stdio: ["ignore", "pipe", "pipe"], env, ...(run.lowPriority ? { windowsHide: true } : {}) });
+    proc = spawnFn(resolvedCommand, { shell: true, cwd: run.folder, stdio: [run.cli === "claude" ? "pipe" : "ignore", "pipe", "pipe"], env, ...(run.lowPriority ? { windowsHide: true } : {}) });
   }
   // Only a real child has descendants to find; a fake process (tests) has a made-up pid that could name something else.
-  const watch = boundary.watch ?? (spawnFn === spawn && proc.pid ? watchProcessTree(proc.pid, Date.now()) : null);
+  const watch = boundary.watch ?? (spawnFn === spawn && proc.pid ? watchProcessTree(proc.pid, Date.now(), false, run.tabId ? { runId: run.runId, tabId: run.tabId, taskId: run.taskId ?? null } : undefined) : null);
   if (accessNotice) appendLog(`[execution permissions] ${accessNotice}\n`);
   if (run.lowPriority && proc.pid) {
     try { (boundary.priority ?? fixedPriorityBoundary ?? ((pid) => setPriority(pid, osConstants.priority.PRIORITY_BELOW_NORMAL)))(proc.pid); }
@@ -239,12 +215,24 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
     }
     const stderrTail = stderrDecoder.end();
     if (stderrTail) {
-      emit(stderrTail);
+      stderrStream.emitDelta(stderrTail);
       if (codexState) emitCodexTokenDeltas(scanCodexTokens(codexState, stderrTail));
     }
     if (claudeState) emitClaudeEvents(flushClaudeOutput(claudeState));
     if (codexState) emitCodexTokenDeltas(flushCodexTokens(codexState));
     stream.flushTail();
+    stderrStream.flushTail();
+    // Diagnostics stay visible live, but cannot interrupt or impersonate a stdout report.
+    if (existsSync(stderrPath)) {
+      const fd = openSync(stderrPath, "r"), bytes = Buffer.alloc(65536);
+      const decoder = new StringDecoder("utf8");
+      try {
+        for (let count; (count = readSync(fd, bytes, 0, bytes.length, null));) {
+          appendLog("\n[stderr] " + decoder.write(bytes.subarray(0, count)).replaceAll("\n", "\n[stderr] "));
+        }
+        appendLog(decoder.end());
+      } finally { closeSync(fd); unlinkSync(stderrPath); }
+    }
   }
 
   entry = { run, proc, cb, logPath, flush, watch };
@@ -266,7 +254,7 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
     if (!ownsRun(run.runId, entry)) return;
     const text = stderrDecoder.write(chunk);
     if (!text) return;
-    emit(text);
+    stderrStream.emitDelta(text);
     if (codexState) emitCodexTokenDeltas(scanCodexTokens(codexState, text));
   });
   // One finalizer for close, exit and spawn error: ownership makes it run once, and
@@ -282,7 +270,7 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
     const report = (confirmed = false): void => {
       let completed = false;
       try {
-        const status = spawnError ? "failed" : entry.stopRequested ? "stopped" : entry.outcome ?? (code === 0 ? "done" : "failed");
+        const status = spawnError ? "failed" : entry.outcome === "failed" ? "failed" : entry.stopRequested ? "stopped" : entry.outcome ?? (code === 0 ? "done" : "failed");
         appendLog(formatExitMarker(status, code));
         cb.onTreeEnd?.(run, confirmed ? "confirmed" : "unknown");
         cb.onStatus(run, status, code);
@@ -300,7 +288,7 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
     // A check that could not finish (no process list, an error, the cap) never changes the run's outcome, but the log says so.
     let checked = false, said = false, confirmed = false;
     const unchecked = (): void => { if (said) return; said = true; const message = "\n[cleanup] could not check for processes this run left running\n"; appendLog(message); cb.onOutput(run, message); };
-    const swept = watch.sweep(entry.exitedAt ?? Date.now()).then((killed) => {
+    const swept = watch.sweep(entry.exitedAt ?? Date.now(), Boolean(run.tabId)).then((killed) => {
       checked = true;
       if (killed === null) return unchecked();
       // A leftover that could not be stopped is said, never a quiet Done: it may still be editing files.
@@ -317,6 +305,7 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
   function ended(code: number | null): void {
     if (released.delete(entry)) {
       void watch?.sweep(entry.exitedAt ?? Date.now()).catch(() => {});
+      try { flush(); } catch { /* released output must not hold its pipes */ }
       letGoOfPipes();
       // A released run's end was never published as confirmed, so it can never satisfy a shutdown drain.
       try { entry.cb.onReleasedClose?.(run, code ?? undefined); } finally { tracked.settle(false); }
@@ -332,7 +321,14 @@ export function runSeat(run: RunnerRun, prompt: string, cb: RunnerCallbacks, spa
   // The child is tracked above before anything here can throw, so a failing state write never orphans it.
   try { cb.onStatus(run, "working"); }
   catch (error) { appendLog(`\n[warning] the working state could not be saved: ${(error as Error).message}\n`); }
-  // The brief is the one prompt an ACP seat gets (the shell CLIs are told to read the brief file instead).
+  // Ownership and every process handler are installed before input is delivered.
+  if (run.cli === "claude") deliverBrief(proc.stdin, prompt, (error) => {
+    if (!ownsRun(run.runId, entry)) return;
+    entry.outcome = "failed";
+    emit(`\n[brief input error] ${error.message}\n`);
+    try { if (proc.kill?.() === false) reportUnconfirmedKill(run.runId, entry, "stdin failed and the child could not be stopped"); }
+    catch { reportUnconfirmedKill(run.runId, entry, "stdin failed and the child could not be stopped"); }
+  });
   leader?.send(prompt, []);
   return { ok: true, timestamp };
 }

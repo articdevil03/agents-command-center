@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -131,9 +132,14 @@ for (const delivery of ["idle", "false", "rejection", "consumed", "newer"] as co
 });
 
 test("P26 trusted approval names selected reviewer and server Git ahead of misleading brief", { timeout: 90_000 }, async () => {
-  const f = await fixedServer({ git: true, shipping: ["commit", "push"], assignments: { leader: { cli: "opencode", model: "opencode/mimo-v2.6-flash-free", effort: "max" }, reviewer2: { cli: "claude", model: "claude-sonnet-5-5[1m]", effort: "medium" } } });
+  const f = await fixedServer({ git: true, shipping: ["commit", "push"], env: { PATH: process.env.PATH! },
+    extra({ work }) {
+      const git = (...args: string[]) => execFileSync("C:/Program Files/Git/cmd/git.exe", ["-C", work, ...args], { windowsHide: true, stdio: "pipe" });
+      git("init", "-b", "main"); git("remote", "add", "origin", "https://example.invalid/repo");
+    }, assignments: { leader: { cli: "opencode", model: "opencode/mimo-v2.6-flash-free", effort: "max" }, reviewer2: { cli: "claude", model: "claude-sonnet-5-5[1m]", effort: "medium" } } });
   try {
-    await f.planning(); await f.approve();
+    await f.planning(); await f.approve("fixed", ["commit", "push"]);
+    assert.equal(f.task().plan.shippingDestination?.remote, "origin", "owner approval binds the fixture destination before testing ordinary Ask permission");
     for (const kind of ["build", "check"]) {
       f.worker({}); const r = await f.action(kind); assert.equal(r.ok, true, r.text);
       await f.ended(r.value.runId); assert.equal((await f.verify(r.value.runId, kind === "check" ? "focused" : null)).ok, true);

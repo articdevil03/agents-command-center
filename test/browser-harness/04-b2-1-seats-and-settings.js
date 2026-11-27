@@ -208,7 +208,7 @@
     const initialNotifications = requireElement('#setBody [data-setting="notificationsEnabled"]').getAttribute("aria-checked");
     const initialBell = requireElement('#setBody [data-setting="bellEnabled"]').getAttribute("aria-checked");
     const retrySwitchGone = !document.querySelector('#setBody [data-setting="autoRelaunch"]') && !/Retry stalled runs/.test($("setBody").textContent);
-    const sectionsPresent = navItems.join("|") === "Crew and models|AI tools|ACP CLIs|GitHub|Notes vault|Folders|Skills and MCP|Appearance|Behaviour";
+    const sectionsPresent = navItems.join("|") === "Crew and models|Gates|Work rules|Memory|AI tools|ACP CLIs|GitHub|Notes vault|Folders|Skills and MCP|Appearance|Behaviour";
     requireElement('#setNav [data-settings-section="appearance"]').click();
     requireElement('#setModal [data-theme="light"]').click();
     await waitFor(() => window.__latestState.clientPrefs?.theme === "light", "the server keeps the light theme");

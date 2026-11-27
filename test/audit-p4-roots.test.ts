@@ -1,3 +1,5 @@
+import "./pack-b-isolation.ts";
+import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -20,38 +22,44 @@ const plan: Plan = { id: "plan1", scope: "Boundary check", criteria: ["Works"],
   blocks: [{ id: "b1", scope: "Check", paths: ["a.txt"] }],
   risk: { level: "small", reason: "Contained", paths: ["a.txt"], verification: ["unit"] },
   visibleWork: false, large: false, integration: false, design: false, paths: ["a.txt"],
-  consumers: [], sharedInputs: [], checks: ["unit"], shipping: ["commit"], reviewReason: "Independent" };
+  consumers: [], sharedInputs: [], checks: ["unit"], shipping: ["commit"], flagReasons: { visibleWork: "Whether the work is visible", large: "Contained scope", integration: "Declared reach", design: "Whether design is needed" }, reviewReason: "Independent" };
 const defaults = (folder: string): any => ({ projects: [{ id: "project", folder,
   tabs: [{ id: "tab1", folder, fixedCrew: { version: 1 } }] }] });
 function fixture(t: TestContext) {
   const base = fs.mkdtempSync(join(tmpdir(), "cc-p4-roots-"));
-  const real = join(base, "real"), alias = join(base, "alias"), external = join(base, "external");
-  fs.mkdirSync(real); fs.mkdirSync(external);
-  const sentinel = join(external, "SENTINEL"); fs.writeFileSync(sentinel, "untouched");
   const links: string[] = [];
-  const link = (target: string, name: string) => { fs.symlinkSync(target, name, "junction"); links.push(name); };
-  link(real, alias);
-  const root = join(alias, "data"), project = join(alias, "project");
-  fs.mkdirSync(root); fs.mkdirSync(project); fs.writeFileSync(join(project, "a.txt"), "one");
-  t.after(() => {
-    for (const name of [...new Set(links)].reverse()) {
-      try { assert.ok(fs.lstatSync(name).isSymbolicLink()); fs.rmdirSync(name); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      assert.equal(fs.readFileSync(sentinel, "utf8"), "untouched");
-    }
-    assert.equal(fs.readFileSync(sentinel, "utf8"), "untouched");
-    function clean(dir: string) {
-      assert.equal(fs.lstatSync(dir).isSymbolicLink(), false);
-      for (const name of fs.readdirSync(dir)) {
-        const file = join(dir, name), info = fs.lstatSync(file);
-        assert.equal(info.isSymbolicLink(), false);
-        if (info.isDirectory()) clean(file); else fs.unlinkSync(file);
+  try {
+    const real = join(base, "real"), alias = join(base, "alias"), external = join(base, "external");
+    fs.mkdirSync(real); fs.mkdirSync(external);
+    const sentinel = join(external, "SENTINEL"); fs.writeFileSync(sentinel, "untouched");
+    const link = (target: string, name: string) => { fs.symlinkSync(target, name, "junction"); links.push(name); };
+    link(real, alias);
+    const root = join(alias, "data"), project = join(alias, "project");
+    fs.mkdirSync(root); fs.mkdirSync(project); fs.writeFileSync(join(project, "a.txt"), "one");
+    t.after(() => {
+      for (const name of [...new Set(links)].reverse()) {
+        try { assert.ok(fs.lstatSync(name).isSymbolicLink()); fs.rmdirSync(name); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        assert.equal(fs.readFileSync(sentinel, "utf8"), "untouched");
       }
-      assert.deepEqual(fs.readdirSync(dir), []); fs.rmdirSync(dir);
-    }
-    clean(base);
-  });
-  return { base, real, alias, root, project, external, sentinel, link };
+      assert.equal(fs.readFileSync(sentinel, "utf8"), "untouched");
+      function clean(dir: string) {
+        assert.equal(fs.lstatSync(dir).isSymbolicLink(), false);
+        for (const name of fs.readdirSync(dir)) {
+          const file = join(dir, name), info = fs.lstatSync(file);
+          assert.equal(info.isSymbolicLink(), false);
+          if (info.isDirectory()) clean(file); else fs.unlinkSync(file);
+        }
+        assert.deepEqual(fs.readdirSync(dir), []); fs.rmdirSync(dir);
+      }
+      clean(base);
+    });
+    return { base, real, alias, root, project, external, sentinel, link };
+  } catch (error) {
+    for (const name of [...links].reverse()) { assert.ok(fs.lstatSync(name).isSymbolicLink()); fs.rmdirSync(name); }
+    removeWithRetry(base);
+    throw error;
+  }
 }
 function allowed(f: ReturnType<typeof fixture>) {
   assert.doesNotThrow(() => refuseLinks(join(f.root, "tasks", "future.json"), f.root), "linked ancestor must work first");

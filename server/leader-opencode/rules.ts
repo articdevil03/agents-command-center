@@ -6,7 +6,14 @@ const READ_ONLY_PERMISSIONS = ["read", "glob", "grep", "list"];
 type Rule = { permission: string; pattern: string; action: "allow" | "deny" | "ask" };
 export function opencodeVaultPattern(path: string): string { return path.replaceAll("/", "\\").replace(/\\+$/, "") + "\\*"; }
 // OpenCode evaluates the LAST matching rule, so the broad rule comes first and the specific ones override it.
-export function opencodeRules(mode: PermissionMode, vaultPath: string | null = null): Rule[] {
+export function opencodeRules(mode: PermissionMode, vaultPath: string | null = null, crewOnly = false): Rule[] {
+  if (crewOnly) return [
+    { permission: "*", pattern: "*", action: "deny" },
+    ...["external_directory"].map((permission): Rule => ({ permission, pattern: "*", action: "ask" })),
+    ...opencodeRules(mode === "bypass" ? "accept" : mode, vaultPath, false).filter(({ permission }) => ["read", "glob", "grep", "list", "external_directory", `${OPENCODE_CREW_SERVER}_*`].includes(permission)),
+    // Last matching rule wins, including Bypass and inherited subagent rules.
+    ...["bash", "powershell", "task", "agent", "shell", "skill", "edit", "write", "patch", "apply_patch", "multiedit", "notebookedit"].map((permission): Rule => ({ permission, pattern: "*", action: "deny" })),
+  ];
   const crew: Rule = { permission: `${OPENCODE_CREW_SERVER}_*`, pattern: "*", action: "allow" };
   const vault: Rule[] = vaultPath ? [{ permission: "external_directory", pattern: opencodeVaultPattern(vaultPath), action: "allow" }] : [];
   if (mode === "bypass") return [{ permission: "*", pattern: "*", action: "allow" }, ...vault, crew];
@@ -30,7 +37,8 @@ export function decideByRules(rules: Rule[], permission: string, patterns: strin
   const actions = (patterns.length ? patterns : ["*"]).map((pattern) => rules.filter((rule) => wildcard(rule.permission, permission) && wildcard(rule.pattern, pattern)).at(-1)?.action ?? "ask");
   return actions.includes("deny") ? "deny" : actions.every((action) => action === "allow") ? "allow" : "ask";
 }
-export function opencodePermissionVerdict(liveMode: PermissionMode, subagent: boolean, permission: string, patterns: string[], vaultPath: string | null = null): "allow" | "deny" | "ask" {
+export function opencodePermissionVerdict(liveMode: PermissionMode, subagent: boolean, permission: string, patterns: string[], vaultPath: string | null = null, crewOnly = false): "allow" | "deny" | "ask" {
+  if (crewOnly && decideByRules(opencodeRules(liveMode, vaultPath, true), permission, patterns) === "deny") return "deny";
   if (liveMode === "bypass") return "allow";
   return subagent ? decideByRules(opencodeRules(liveMode, vaultPath), permission, patterns) : "ask";
 }

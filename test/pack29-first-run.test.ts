@@ -1,9 +1,9 @@
+import { api, dataDir, markerBytes, put, setup, startup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { scratchDir } from "./temp-root.ts";
-import { api, dataDir, markerBytes, put, setup, startup } from "./pack29-first-run.setup.ts";
 
 test("p29 first-run fixture matrix: empty and Chromium scaffolding roots are pending", () => {
   for (const scaffold of [false, true]) {

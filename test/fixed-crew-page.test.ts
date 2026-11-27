@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, J, withPage, skipped, click, setValue, deliver, deliverState, press, delay, type Page } from "./pack18-editor-harness.ts";
@@ -329,8 +330,8 @@ test("FCUI New project and Add a tab: per-position picks, one-click Auto assign,
     assert.deepEqual(Object.keys(create).sort(), ["autoAssign", "crewChoices", "fixedCrewVersion", "folder", "id", "name", "projectOnly", "requestId", "tabFolder", "type"], "no kind, template or source is sent");
     assert.deepEqual(["kind", "template"].map((key) => Object.hasOwn(create, key)), [false, false], "no own kind or template property");
     assert.deepEqual([create.type, create.name, create.fixedCrewVersion, create.autoAssign, create.crewChoices], ["addProject", "FCUI project", 1, true, { coder: null, reviewer1: reviewer }]);
-    await deliver(ev, { type: "error", message: "project folder folder does not exist", action: "addProject", requestId: create.requestId });
-    assert.deepEqual(await ev(`[document.querySelector("#projModal").hidden,document.querySelector("#npStat").textContent,document.querySelector("#pName").value,document.querySelector('#pCrew [data-fc-new-row="reviewer1"] .fc-source').textContent.startsWith("Your choice")]`), [false, "Not created: project folder folder does not exist", "FCUI project", true], "a refusal keeps the whole form");
+    await deliver(ev, { type: "error", message: "project folder does not exist", action: "addProject", requestId: create.requestId });
+    assert.deepEqual(await ev(`[document.querySelector("#projModal").hidden,document.querySelector("#npStat").textContent,document.querySelector("#pName").value,document.querySelector('#pCrew [data-fc-new-row="reviewer1"] .fc-source').textContent.startsWith("Your choice")]`), [false, "Not created: project folder does not exist", "FCUI project", true], "a refusal keeps the whole form");
     from = await count(ev);
     await click(ev, "#projModal [data-close]");
     await click(ev, "#addProj");
@@ -343,7 +344,7 @@ test("FCUI New project and Add a tab: per-position picks, one-click Auto assign,
     from = await count(ev);
     await click(ev, "#createTab");
     const [tab] = await sentSince(ev, from);
-    assert.deepEqual({ ...tab, requestId: typeof tab.requestId }, { type: "addTab", projectId: discovered.projects[0].id, name: "Development", requestId: "string", fixedCrewVersion: 1, crewChoices: {}, autoAssign: false, folder: fixed.folder, projectOnly: true });
+    assert.deepEqual({ ...tab, requestId: typeof tab.requestId }, { type: "addTab", projectId: discovered.projects[0].id, name: "Development 2", requestId: "string", fixedCrewVersion: 1, crewChoices: {}, autoAssign: false, folder: fixed.folder, projectOnly: true });
     assert.deepEqual(["kind", "template"].map((key) => Object.hasOwn(tab, key)), [false, false], "no own kind or template property");
   }, { fixture: "fixed" });
 });

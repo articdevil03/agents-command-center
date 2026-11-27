@@ -22,7 +22,7 @@ export function ownedTemp(t: { after: (fn: () => void) => void }, canRemove: () 
 export const testPlan = (paths = ["owned.txt"]): Plan => ({ id: "pack", scope: "Change owned files", criteria: ["Correct"],
   blocks: [{ id: "one", scope: "Files", paths }], risk: { level: "small", reason: "Contained", paths, verification: ["focused"] },
   visibleWork: false, large: false, integration: false, design: false, paths, consumers: [], sharedInputs: [], checks: ["focused"],
-  shipping: ["commit", "push"], reviewReason: "Independent review" });
+  shipping: ["commit", "push"], flagReasons: { visibleWork: "Whether the work is visible", large: "Contained scope", integration: "Declared reach", design: "Whether design is needed" }, reviewReason: "Independent review" });
 export function populate(root: string, count: number, size: number) {
   mkdirSync(root);
   const bytes = Buffer.alloc(size, 97);

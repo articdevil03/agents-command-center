@@ -17,18 +17,50 @@
     if (Number.isFinite(at) && at > 0) return `Not saved since ${clockTime(at)}`;
     return "Not saved yet";
   }
+  // The server decides whether Save can run (tab.save from server/main/save-handover.ts saveEligibility): the button follows it, and a refusal
+  // that is not a calm state is said in words under the status line, never only in a tooltip.
+  const SAVE_WHY = {
+    "waiting-approval": "Save waits: answer the approval above the message box first.",
+    "no-leader": "Save needs the leader running. Send a message first, then save.",
+    "read-first": "Send a message first. The leader must read the saved handover, or Save would overwrite it.",
+  };
+  function saveBlock(tab) {
+    const save = tab?.save;
+    if (!save || save.eligible !== false) return null;
+    return { calm: save.state === "saving" || save.state === "nothing-new", text: SAVE_WHY[save.state] ?? cap(String(save.reason ?? "Save is not available right now")) };
+  }
+  // The last Save's receipt (tab.saveReceipt): this project's copy, the vault copy and the daily note, each reported on its own.
+  function receiptHtml(receipt) {
+    const part = (tone, text) => `<span class="${tone}">${esc(text)}</span>`;
+    const local = receipt.local?.status === "saved" ? part("ok", "Saved in this project") : part("bad", `Not saved in this project${receipt.local?.reason ? `: ${receipt.local.reason}` : ""}`);
+    const vault = receipt.vault?.status === "saved" ? part("ok", "Vault copy saved") : receipt.vault?.status === "failed" ? part("bad", `Vault copy needs attention${receipt.vault.reason ? `: ${receipt.vault.reason}` : ""}`)
+      : part("", /plan/i.test(receipt.vault?.reason ?? "") ? "No vault copy in Plan only" : "No vault copy: no vault is connected");
+    return `${local}${vault}${part("", "Daily note link not added")}`;
+  }
+  function renderSaveLine(tab, blocked, dirty, saving) {
+    const line = $("saveLine"), receipt = tab.saveReceipt;
+    let html = "";
+    if (blocked && !blocked.calm) html = `<span class="warn">${esc(blocked.text)}</span>`;
+    else if (!saving && tab.save?.state === "plan-local-only") html = "<span>Plan only: Save writes in this project only. The vault copy is not written.</span>";
+    else if (!saving && !dirty && receipt?.local) html = receiptHtml(receipt);
+    if (line.dataset.html !== html) { line.dataset.html = html; line.innerHTML = html; }
+    line.hidden = !html;
+  }
   function renderSaveArea(tab) {
-    const status = $("saveSt"), button = $("saveBtn"), save = saveStates.get(tab.id), saving = savePending.has(tab.id);
-    const label = savedLabel(tab), dirty = /^Not saved/.test(label);
-    const word = saving ? "Saving…" : save?.status === "failed" ? "Save failed" : save?.status === "unknown" ? "Save not confirmed" : label;
+    const status = $("saveSt"), button = $("saveBtn"), save = saveStates.get(tab.id), saving = savePending.has(tab.id) || tab.save?.state === "saving";
+    const label = savedLabel(tab), dirty = /^Not saved/.test(label), refused = saveBlock(tab);
+    // An empty new chat has nothing to save whatever the reason: that is calm, not something to explain.
+    const blocked = refused && label === "Nothing to save yet" ? { ...refused, calm: true } : refused;
+    const word = saving ? "Saving…" : save?.status === "failed" ? "Save failed" : save?.status === "unknown" ? "Save not confirmed" : tab.save?.state === "nothing-new" && label !== "Nothing to save yet" ? "Nothing new to save" : label;
     status.className = `savest${save?.status === "failed" ? " bad" : (dirty && !saving) || save?.status === "unknown" ? " warn" : ""}`;
     const split = word.match(/^(Not saved)( since .+)$/);
     status.innerHTML = `${saving ? '<span class="spin" aria-hidden="true"></span>' : ""}${split ? `${esc(split[1])}<span class="sw2">${esc(split[2])}</span>` : esc(word)}`;
     status.title = `${word}${save?.message ? `. ${save.message}` : ""}`;
-    button.disabled = saving;
-    button.innerHTML = `${ICONS.save}${save ? "Retry save" : "Save"}${dirty && !saving ? '<span class="udot" aria-hidden="true"></span>' : ""}`;
-    button.title = `${save?.message ? `${save.message}. ` : ""}Saves the handover to ${tab.folder}${tab.folder?.includes("/") ? "/" : "\\"}.command-center${tab.folder?.includes("/") ? "/" : "\\"}${tab.id}${tab.folder?.includes("/") ? "/" : "\\"}RESUME.md`;
-    button.setAttribute("aria-label", `${save ? "Retry save" : "Save"}. ${word}`);
+    button.disabled = saving || Boolean(blocked);
+    button.innerHTML = `${ICONS.save}${save && !blocked ? "Retry save" : "Save"}${dirty && !saving && !blocked ? '<span class="udot" aria-hidden="true"></span>' : ""}`;
+    button.title = `${blocked ? `${blocked.text} ` : save?.message ? `${save.message}. ` : ""}Saves the handover to ${tab.folder}${tab.folder?.includes("/") ? "/" : "\\"}.command-center${tab.folder?.includes("/") ? "/" : "\\"}${tab.id}${tab.folder?.includes("/") ? "/" : "\\"}RESUME.md`;
+    button.setAttribute("aria-label", `${save && !blocked ? "Retry save" : "Save"}. ${word}${blocked && !blocked.calm ? `. ${blocked.text}` : ""}`);
+    renderSaveLine(tab, blocked, dirty, saving);
   }
   function startSave(tab) {
     if (!tab || savePending.has(tab.id)) return;
@@ -160,21 +192,6 @@
     attachmentsByTab.delete(tabId); draftsByTab.delete(tabId); textVersionByTab.delete(tabId);
     if (currentTab()?.id === tabId) renderAttachments();
   }
-  function renderAttachments() {
-    const tab = currentTab(); const box = $("atts");
-    const rows = tab ? attachmentList(tab.id) : [];
-    const locked = Boolean(tab && pendingChatByTab.has(tab.id));
-    box.innerHTML = rows.map((item) => `<span class="att${item.kind === "file" ? " att-file" : " img"}${item.status === "error" ? " err" : ""}" data-attachment="${esc(item.id)}">${item.kind === "file" ? `<span class="file-icon" aria-hidden="true">${esc(item.extension.slice(1) || "file")}</span>` : `<img class="thumb" src="${esc(item.previewUrl)}" alt="">`}<span title="${esc(item.name)}">${esc(item.name)}</span>${item.status === "loading" ? "<small>Loading file</small>" : item.status === "error" ? `<small>${esc(item.error ?? "Could not load")}</small>` : ""}<button type="button" data-remove-attachment="${esc(item.id)}" aria-label="Remove attachment ${esc(item.name)}" title="Remove attachment">${ICONS.x}</button></span>`).join("");
-    if (locked) box.querySelectorAll("[data-remove-attachment]").forEach((button) => { button.disabled = true; });
-    box.querySelectorAll("[data-remove-attachment]").forEach((button) => button.addEventListener("click", () => {
-      if (pendingChatByTab.has(tab?.id)) return;
-      const current = attachmentList(tab?.id); const index = current.findIndex((item) => item.id === button.dataset.removeAttachment);
-      if (index < 0) return;
-      releaseAttachment(current[index]); current.splice(index, 1); if (!current.length) attachmentsByTab.delete(tab.id);
-      renderAttachments(); updateChatLoading(tab.id);
-    }));
-    box.hidden = rows.length === 0;
-  }
   function updateChatLoading(tabId) {
     if (currentTab()?.id === tabId) {
       const loadingAttachment = attachmentList(tabId).some((item) => item.status === "loading");
@@ -189,82 +206,53 @@
       $("sendBtn").disabled = !canChat || !$("ci").value.trim() || pending || savePending.has(tabId);
       // Mid-reply the button queues the message (it goes out when the reply ends, or when its Steer is clicked).
       const label = activeTurn ? "Queue message" : "Send message";
-      $("sendBtn").setAttribute("aria-label", label); $("sendBtn").title = label;
+      $("sendBtn").setAttribute("aria-label", label); $("sendBtn").title = activeTurn ? "Queue message: it is sent when the reply ends" : label;
+      if (activeTurn) $("ci").placeholder = "Type your next message. It waits until the reply ends.";
+      renderStopReply(findTab(tabId), activeTurn && canChat);
     }
     renderQueue();
   }
-  function addImageAttachment(file, tabId = currentTab()?.id) {
-    if (!tabId || !findTab(tabId)) return;
-    if (pendingChatByTab.has(tabId)) return;
-    if (!/^image\/(?:png|jpeg|webp)$/.test(file?.type ?? "")) { showToast("Only PNG, JPEG and WebP images can be attached"); return; }
-    if (file.size > 12 * 1024 * 1024) { showToast("Images must be 12 MiB or smaller"); return; }
-    if (attachmentList(tabId).filter((item) => item.kind === "image").length >= MAX_IMAGES) { showToast(`Attach up to ${MAX_IMAGES} images per message`); return; }
-    const item = { id: `attachment-${Date.now()}-${Math.random()}`, kind: "image", name: file.name || "Image", extension: "image", file, previewUrl: URL.createObjectURL(file), path: "", status: "loading", promise: null, released: false };
-    const list = attachmentList(tabId); list.push(item); attachmentsByTab.set(tabId, list);
-    item.promise = (async () => {
-      const bytes = await file.arrayBuffer();
-      if (item.released) return null;
-      const requestId = newRequestId(); item.requestId = requestId;
-      const response = await keyedFetch("/api/paste-image", { method: "POST", headers: { "Content-Type": file.type, "X-Request-Id": requestId }, body: bytes });
-      if (!response.ok) throw new Error(`Image upload failed (${response.status})`);
-      const result = await response.json();
-      if (typeof result.path !== "string") throw new Error("Image upload returned no path");
-      if (item.released) return null;
-      item.path = result.path; item.file = null; item.status = "ready";
-      return result.path;
-    })().catch((error) => {
-      if (!item.released) { item.status = "error"; item.file = null; showToast(error?.message ?? "Could not load that image"); }
-      return null;
-    }).finally(() => {
-      updateChatLoading(tabId);
-      if (currentTab()?.id === tabId) renderAttachments();
-    });
-    renderAttachments(); updateChatLoading(tabId);
+  // Stop in the composer stops this tab's reply only (stopSeat on its leader, the same as the seat card's Stop).
+  function renderStopReply(tab, show) {
+    const button = $("stopReplyBtn"), lead = leader(tab);
+    button.hidden = !show || !lead;
+    if (button.hidden) return;
+    button.title = `Stop ${lead.name}'s reply in this tab`; button.setAttribute("aria-label", button.title);
   }
-  function fileExtension(name) { return String(name ?? "").toLowerCase().match(/\.[a-z0-9]+$/)?.[0] ?? ""; }
-  function addFileAttachment(file, tabId = currentTab()?.id) {
-    if (!tabId || !findTab(tabId) || pendingChatByTab.has(tabId)) return;
-    const extension = fileExtension(file?.name);
-    if (!FILE_EXTENSIONS.has(extension)) { showToast("That file type is not supported"); return; }
-    if (file.size > 20 * 1024 * 1024) { showToast("Files must be 20 MiB or smaller"); return; }
-    if (attachmentList(tabId).filter((item) => item.kind === "file").length >= MAX_FILES) { showToast(`Attach up to ${MAX_FILES} files per message`); return; }
-    const item = { id: `attachment-${Date.now()}-${Math.random()}`, kind: "file", name: file.name, extension, file, previewUrl: "", path: "", status: "loading", promise: null, released: false };
-    const list = attachmentList(tabId); list.push(item); attachmentsByTab.set(tabId, list);
-    item.promise = (async () => {
-      const bytes = await file.arrayBuffer();
-      if (item.released) return null;
-      const requestId = newRequestId(); item.requestId = requestId;
-      const response = await keyedFetch("/api/paste-file", { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Request-Id": requestId, "X-File-Name": encodeURIComponent(file.name) }, body: bytes });
-      if (!response.ok) throw new Error(`File upload failed (${response.status})`);
-      const result = await response.json();
-      if (typeof result.path !== "string") throw new Error("File upload returned no path");
-      if (item.released) return null;
-      item.path = result.path; item.name = result.name || item.name; item.file = null; item.status = "ready";
-      return result.path;
-    })().catch((error) => {
-      if (!item.released) { item.status = "error"; item.error = error?.message ?? "Could not load that file"; item.file = null; showToast(item.error); }
-      return null;
-    }).finally(() => {
-      updateChatLoading(tabId);
-      if (currentTab()?.id === tabId) renderAttachments();
-    });
-    renderAttachments(); updateChatLoading(tabId);
+  function stopReply() {
+    const tab = currentTab(), lead = leader(tab);
+    if (!tab || !lead || !replyActive(tab.id)) return;
+    stopSeat(tab, lead);
   }
-  function transcriptImageUrl(path) { return `/api/paste-image?path=${encodeURIComponent(path)}`; }
-  function messageImages(message) {
-    const images = Array.isArray(message.images) ? message.images : [];
-    if (!images.length) return "";
-    return images.map((path) => {
-      const name = String(path).split(/[\\/]/).at(-1) || "Image";
-      return `<button type="button" class="file img" data-open-shot="${esc(path)}" title="${esc(name)}"><img class="thumb" src="${esc(transcriptImageUrl(path))}" alt="">${esc(name)}</button>`;
-    }).join("");
+  // Lines the page adds to a chat for things the server does not write into it (a reply stopped before its first word, a launch Plan only refused,
+  // an action you denied). They stay until the chat is cleared or the page reloads.
+  const pageNotes = new Map();
+  function addPageNote(tabId, text) {
+    if (!tabId || !text) return;
+    const notes = pageNotes.get(tabId) ?? [];
+    const afterRevision = Math.max(0, ...transcript({ id: tabId }).map((item) => Number(item.revision) || 0));
+    if (notes.some((note) => note.text === text && note.afterRevision === afterRevision)) return;
+    notes.push({ text, at: Date.now(), afterRevision });
+    pageNotes.set(tabId, notes.slice(-20));
+    if (currentTab()?.id === tabId) renderStage();
   }
-  function messageFiles(message) {
-    const files = Array.isArray(message.files) ? message.files : [];
-    return files.map((path) => {
-      const name = String(path).split(/[\\/]/).at(-1) || "File";
-      return `<span class="file file-chip" title="${esc(name)}"><span class="file-icon" aria-hidden="true">${esc(fileExtension(name).slice(1) || "file")}</span>${esc(name)}</span>`;
-    }).join("");
+  function savedPageNotice(tabId, text, afterRevision) {
+    const messages = transcript({ id: tabId });
+    const anchor = afterRevision === undefined ? messages.length - 1 : messages.findIndex((m) => Number(m.revision) === afterRevision);
+    let start = anchor;
+    while (start >= 0 && messageRole(messages[start]) !== "user") start--;
+    let end = anchor + 1;
+    while (end < messages.length && messageRole(messages[end]) !== "user") end++;
+    return messages.slice(Math.max(0, start), end).some((m) => m.role === "notice" && m.text === text);
+  }
+  function reconcilePageNotes(tabId) {
+    const revisions = new Set([0, ...transcript({ id: tabId }).map((item) => Number(item.revision) || 0)]);
+    const notes = (pageNotes.get(tabId) ?? []).filter((note) => revisions.has(note.afterRevision)
+      && !savedPageNotice(tabId, note.text, note.afterRevision));
+    pageNotes.set(tabId, notes);
+  }
+  function pageNotesHtml(tabId, afterRevision) {
+    return (pageNotes.get(tabId) ?? []).filter((note) => note.afterRevision === afterRevision).map((note) => `<div class="msg note page-note" data-page-note="${esc(note.at)}"><p>${esc(note.text)} <span class="faint">${esc(clockTime(note.at))}</span></p></div>`).join("");
   }
   function messageTime(message) {
     if (typeof message.createdAt === "string") return message.createdAt;
@@ -280,7 +268,7 @@
   const messageHtmlCache = new Map();
   function renderMessage(tab, message) {
     const speaker = leader(tab);
-    const sig = [messageRole(message), message.revision, messageText(message), messageTime(message), speaker?.name, seatPic(speaker), speaker?.slot, JSON.stringify(message.images ?? null), JSON.stringify(message.files ?? null)].join("\u0001");
+    const sig = [messageRole(message), message.revision, messageText(message), messageTime(message), speaker?.name, seatPic(speaker), speaker?.slot, JSON.stringify(message.images ?? null), JSON.stringify(message.files ?? null), JSON.stringify(message.imageNames ?? null), JSON.stringify(message.fileNames ?? null)].join("\u0001");
     const key = Number.isFinite(message.revision) ? `${tab.id}\u0001${message.revision}` : null;
     // The html holds the picture's blob URL, which a later upload revokes: the URL itself is part of what the html depends on.
     const pic = mePic();

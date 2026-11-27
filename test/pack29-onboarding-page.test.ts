@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, J, withPage, skipped, click, deliverState, setValue, press } from "./pack18-editor-harness.ts";
@@ -21,7 +22,7 @@ test("P29 setup wizard: shown only when the server says required, opens on Welco
     assert.deepEqual(await screen(ev), { first: true, frun: true, stage: false, side: false, bodyClass: true, welcome: false, strip: false }, "required: the wizard shows, the work surface and Details are hidden");
     assert.equal(await stepOf(ev), "welcome", "the wizard opens on Welcome");
     assert.equal(await ev(`document.querySelector('#frunH-welcome').textContent`), "Welcome to Command Center");
-    assert.deepEqual(await footer(ev), { count: "Step 1 of 4: Welcome", current: ["welcome:step"], why: "", buttons: ["Skip setup", "Get started"], nextDisabled: false }, "Welcome: one Skip, no Back, Get started");
+    assert.deepEqual(await footer(ev), { count: "Step 1 of 5: Welcome", current: ["welcome:step"], why: "", buttons: ["Skip setup", "Get started"], nextDisabled: false }, "Welcome: one Skip, no Back, Get started");
     assert.equal(await ev(`document.querySelector('#stage').closest('[hidden]')!==null`), true, "the hidden work surface is out of the tab order");
     for (const [label, change] of [["required false", "state.firstRun={required:false}"], ["no firstRun field", "delete state.firstRun"]] as const) {
       await deliverState(ev, seed, `${change};state.clientPrefs={...state.clientPrefs,detailsOpen:true}`);
@@ -52,7 +53,7 @@ test("P29 setup wizard: steps, Back keeps values, Next gated with a reason, foun
     await click(ev, "#frunNext");
     assert.equal(await stepOf(ev), "folder");
     assert.equal(await ev(active), "frunH-folder", "focus moves to the new step's heading");
-    assert.deepEqual(await footer(ev), { count: "Step 2 of 4: Project folder", current: ["folder:step"], why: "Choose a folder to go on.", buttons: ["Skip setup", "Back", "Next"], nextDisabled: true });
+    assert.deepEqual(await footer(ev), { count: "Step 2 of 5: Project folder", current: ["folder:step"], why: "Choose a folder to go on.", buttons: ["Skip setup", "Back", "Next"], nextDisabled: true });
     // A forced Next on an incomplete step stays put.
     await ev(`(()=>{const b=document.querySelector('#frunNext');b.disabled=false;b.click();return true})()`);
     assert.equal(await stepOf(ev), "folder", "a forced Next does not leave an incomplete step");
@@ -67,6 +68,7 @@ test("P29 setup wizard: steps, Back keeps values, Next gated with a reason, foun
     // Enter in the name field moves on when the step is complete (a real key press).
     await ev(`(()=>{document.querySelector('#frunName').focus();return true})()`);
     await press(page, "Enter");
+    await waitFor(`document.querySelector('[data-step="tools"]:not([hidden])')`, "FOUND AI tool step after folder validation");
     assert.equal(await stepOf(ev), "tools", "Enter moves to the AI tool step");
 
     // The tool step: found / not found / not signed in wording; Next never opens for unknown, signed-out or missing tools.
@@ -112,8 +114,9 @@ test("P29 setup wizard: steps, Back keeps values, Next gated with a reason, foun
     assert.deepEqual(await ev(`[...document.querySelectorAll('#frunLeader input[name=frunLeader]')].map((r)=>[r.value,r.checked])`), [["codex", true], ["opencode", false]], "default leader is the first Ready in order");
     await click(ev, '#frunLeader input[value="opencode"]');
     await click(ev, "#frunNext");
+    assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
     assert.equal(await stepOf(ev), "ready");
-    assert.deepEqual(await footer(ev), { count: "Step 4 of 4: Ready", current: ["ready:step"], why: "", buttons: ["Skip setup", "Back", "Start Command Center"], nextDisabled: null }, "on the last step the primary button is Start");
+    assert.deepEqual(await footer(ev), { count: "Step 5 of 5: Ready", current: ["ready:step"], why: "", buttons: ["Skip setup", "Back", "Start Command Center"], nextDisabled: null }, "on the last step the primary button is Start");
     const review = `[...document.querySelectorAll('#frunReview dd')].map((d)=>d.textContent).concat(document.querySelector('#frunReview .frun-lead').textContent)`;
     assert.deepEqual(await ev(review), [FOLDER, "My App", "Yes", "OpenCode"], "the summary shows folder, name, project only and the leader");
     // Back keeps every value; Change jumps to the right step.
@@ -122,20 +125,22 @@ test("P29 setup wizard: steps, Back keeps values, Next gated with a reason, foun
     await click(ev, "#frunNext");
     assert.equal(await ev(`document.querySelector('#frunLeader input:checked').value`), "opencode", "Back and Next keep the chosen leader");
     await click(ev, "#frunNext");
+    assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
     await click(ev, '[data-frun-goto="tools"]');
     assert.deepEqual([await stepOf(ev), await ev(active)], ["tools", "frunH-tools"], "Change leader opens the tool step, focus on its heading");
     await click(ev, "#frunNext");
+    assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
     // A state broadcast never resets the step or the typed values.
     await showFirstRun(ev, seed, { claude: [true, false], codex: [true, true], opencode: [true, true] });
     assert.equal(await stepOf(ev), "ready", "a state broadcast keeps the step");
 
     // Start: exactly the fields the server re-checks, then busy.
-    assert.deepEqual(await startState(ev), { disabled: false, label: "Start Command Center", status: "Opens My App with OpenCode as the leader.", bad: false });
+    assert.deepEqual(await startState(ev), { disabled: false, label: "Start Command Center", status: "Opens My App with OpenCode as the leader, starting in Ask before edits.", bad: false });
     mark = await sentCount(ev);
     await click(ev, "#frunStart");
     const sent = await sentSince(ev, "completeFirstRun", mark);
     assert.equal(sent.length, 1, "Start sends one completeFirstRun");
-    assert.deepEqual(sent[0], { type: "completeFirstRun", name: "My App", folder: FOLDER, cli: "opencode", projectOnly: true, requestId: sent[0].requestId }, "exactly the fields the server re-checks");
+    assert.deepEqual(sent[0], { type: "completeFirstRun", name: "My App", folder: FOLDER, cli: "opencode", projectOnly: true, permissionMode: "ask", requestId: sent[0].requestId }, "exactly the fields the server re-checks");
     assert.deepEqual(await startState(ev), { disabled: true, label: "Starting…", status: "Setting up your project…", bad: false }, "busy while the server works");
     assert.equal(await ev(`document.querySelector('#frunBack').disabled`), true, "Back waits while the server works");
 
@@ -149,8 +154,8 @@ test("P29 setup wizard: steps, Back keeps values, Next gated with a reason, foun
     assert.equal(await stepOf(ev), "ready", "a refusal keeps the Ready step");
     await click(ev, '[data-frun-goto="folder"]');
     await setValue(ev, "#frunName", "My App 2");
-    await click(ev, "#frunNext"); await click(ev, "#frunNext");
-    assert.deepEqual(await startState(ev), { disabled: false, label: "Start Command Center", status: "Opens My App 2 with OpenCode as the leader.", bad: false }, "an edited input clears the old refusal");
+    await click(ev, "#frunNext"); await click(ev, "#frunNext"); assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
+    assert.deepEqual(await startState(ev), { disabled: false, label: "Start Command Center", status: "Opens My App 2 with OpenCode as the leader, starting in Ask before edits.", bad: false }, "an edited input clears the old refusal");
     mark = await sentCount(ev);
     await click(ev, "#frunStart");
     const retry = await sentSince(ev, "completeFirstRun", mark);
@@ -170,10 +175,10 @@ test("P29 setup wizard: steps, Back keeps values, Next gated with a reason, foun
   }, { fixture: "fixed" });
 });
 
-test("P29 setup wizard: keyboard order, labels, one live step announcement, aria-current, visible focus, no overlap at 900x600 on every step, Skip and the plain-browser folder field", { timeout: editorTestMs(180_000) }, async (t) => {
+test("P29 setup wizard: keyboard order, labels, one live step announcement, aria-current, visible focus, no overlap at 900x700 on every step, Skip and the plain-browser folder field", { timeout: editorTestMs(180_000) }, async (t) => {
   if (skipped(t)) return;
   await withPage(async ({ ev, waitFor, seed, page }) => {
-    await page("Emulation.setDeviceMetricsOverride", { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
+    await page("Emulation.setDeviceMetricsOverride", { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
     await showFirstRun(ev, seed, { claude: [true, true], codex: [true, true], opencode: [false, null] });
     await waitFor(`Boolean(document.querySelector('#first .frun'))`, "setup wizard FOUND");
     await ev(`${AUDIT_JS};true`);
@@ -195,7 +200,7 @@ test("P29 setup wizard: keyboard order, labels, one live step announcement, aria
       assert.equal(await stepOf(ev), id, `${label}: the ${id} step shows`);
       const facts = await ev(`(()=>{const marks=[...document.querySelectorAll('#first .frun-marks li')];return {list:document.querySelector('#first .frun-marks').tagName,items:marks.length,current:marks.findIndex((m)=>m.getAttribute('aria-current')==='step'),currents:marks.filter((m)=>m.hasAttribute('aria-current')).length,
         live:document.querySelector('#frunCount').getAttribute('aria-live'),heading:document.querySelector('#frunH-${id}').getAttribute('tabindex'),labelled:document.querySelector('[data-step="${id}"]').getAttribute('aria-labelledby')}})()`);
-      assert.deepEqual(facts, { list: "OL", items: 4, current: index, currents: 1, live: "polite", heading: "-1", labelled: `frunH-${id}` }, `${label}: progress list, aria-current, live line, focusable heading`);
+      assert.deepEqual(facts, { list: "OL", items: 5, current: index, currents: 1, live: "polite", heading: "-1", labelled: `frunH-${id}` }, `${label}: progress list, aria-current, live line, focusable heading`);
       const unlabelled = await ev(`[...document.querySelectorAll('#first button,#first input')].filter((el)=>el.checkVisibility()).filter((el)=>{
         if (el.tagName==='BUTTON') return !el.textContent.trim()&&!el.getAttribute('aria-label');
         return !(el.labels&&el.labels.length&&el.labels[0].textContent.trim())&&!el.getAttribute('aria-label');}).map((el)=>el.outerHTML.slice(0,80))`);
@@ -208,10 +213,14 @@ test("P29 setup wizard: keyboard order, labels, one live step announcement, aria
       console.log(`${label}: step body overflow ${fit.stageOverflow}px`);
       assert.deepEqual([fit.sideways, fit.firstScrolls, fit.footerInView], [false, false, true], `${label}: no sideways scroll, the screen itself never scrolls, the footer is in view`);
       if (fits) assert.ok(fit.stageOverflow <= 0, `${label}: the step fits without scrolling (${fit.stageOverflow}px over)`);
+      else {
+        const bottom = await ev(`(()=>{const s=document.querySelector(".frun-stage"),before=s.scrollTop;s.scrollTop=s.scrollHeight;const end=s.scrollTop;s.scrollTop=before;return {end,max:s.scrollHeight-s.clientHeight}})()`);
+        assert.equal(bottom.end, bottom.max, `${label}: all content is reachable inside the step body`);
+      }
     }
 
     // Welcome
-    await checkStep("Welcome 900x600", "welcome", 0, { texts: 8, controls: 2 });
+    await checkStep("Welcome 900x700", "welcome", 0, { texts: 8, controls: 2 });
     await ev(`(()=>{document.querySelector('#frunH-welcome').focus();return true})()`);
     await tabOrder("Welcome", ["frunSkip", "frunNext"]);
     // Folder
@@ -219,28 +228,31 @@ test("P29 setup wizard: keyboard order, labels, one live step announcement, aria
     await pickFolderAs(ev, FOLDER); await click(ev, "#frunBrowse");
     const rowHeight = `document.querySelector('.frun-pathrow').getBoundingClientRect().height`;
     assert.ok((await ev(rowHeight)) <= 56, `the chosen folder row is one line high at 900px (${await ev(rowHeight)}px)`);
-    await checkStep("Folder 900x600", "folder", 1, { texts: 8, controls: 5 });
+    await checkStep("Folder 900x700", "folder", 1, { texts: 8, controls: 5 });
     await ev(`(()=>{document.querySelector('#frunH-folder').focus();return true})()`);
     await tabOrder("Folder", ["frunBrowse", "frunName", "frunOnly", "frunSkip", "frunBack", "frunNext"]);
     // AI tool, with the install help open
     await click(ev, "#frunNext");
-    // The AI tool step carries the tools-versus-models note and the "Use a different AI tool" form: at 900x600 its own body scrolls.
-    await checkStep("AI tool 900x600", "tools", 2, { texts: 10, controls: 5 }, false);
+    // The AI tool step carries the tools-versus-models note and the "Use a different AI tool" form: at 900x700 its own body scrolls.
+    await checkStep("AI tool 900x700", "tools", 2, { texts: 10, controls: 5 }, false);
     await click(ev, '[data-frun-help="opencode"]');
-    await checkStep("AI tool 900x600, help open", "tools", 2, { texts: 10, controls: 5 }, false);
+    await checkStep("AI tool 900x700, help open", "tools", 2, { texts: 10, controls: 5 }, false);
     // With the help open the step may be taller than the window: only its own body scrolls, and the bottom is clean too.
     await ev(`(()=>{const s=document.querySelector('#first .frun-stage');s.scrollTop=s.scrollHeight;return true})()`);
-    await checkStep("AI tool 900x600, help open, scrolled to the bottom", "tools", 2, { texts: 8, controls: 5 }, false);
+    await checkStep("AI tool 900x700, help open, scrolled to the bottom", "tools", 2, { texts: 8, controls: 5 }, false);
     await ev(`(()=>{document.querySelector('#first .frun-stage').scrollTop=0;return true})()`);
     await ev(`(()=>{document.querySelector('#frunH-tools').focus();return true})()`);
     await tabOrder("AI tool", ["frunCheck", "frunGuideCopy", "frunSearch", "frun-install-opencode", "frun-help-opencode", "frun-to-opencode", "frun-leader-claude", "frunOtherToggle", "frunSkip", "frunBack", "frunNext"]);
+    // Work rules is now the fourth step.
+    await click(ev, "#frunNext");
+    await checkStep("Work rules 900x700", "rules", 3, { texts: 6, controls: 4 }, false);
     // Ready, then with a long refusal showing
     await click(ev, "#frunNext");
-    await checkStep("Ready 900x600", "ready", 3, { texts: 10, controls: 5 });
+    await checkStep("Ready 900x700", "ready", 4, { texts: 10, controls: 5 }, false);
     assert.equal(await ev(`document.querySelector('#frunStart').getAttribute('aria-describedby')`), "frunStatus", "Start is described by why it is on or off");
     await ev(`(()=>{document.querySelector('#frunH-ready').focus();return true})()`);
-    await tabOrder("Ready", ["frun-goto-folder", "frun-goto-tools", "frunSkip", "frunBack", "frunStart"]);
-    assert.deepEqual(await ev("window.__announce"), ["Step 2 of 4: Project folder", "Step 3 of 4: AI tool", "Step 4 of 4: Ready"], "one announcement per step change, none on redraws");
+    await tabOrder("Ready", ["frun-goto-folder", "frun-goto-tools", "frun-goto-rules", "frun-mode-ask", "frunSkip", "frunBack", "frunStart"]);
+    assert.deepEqual(await ev("window.__announce"), ["Step 2 of 5: Project folder", "Step 3 of 5: AI tool", "Step 4 of 5: Work rules", "Step 5 of 5: Ready"], "one announcement per step change, none on redraws");
     // A tool check that is still running (the window got focus) must not block Start.
     await ev(`(()=>{window.dispatchEvent(new Event('focus'));return true})()`);
     assert.equal(await ev(`document.querySelector('#frunCheck').textContent`), "Checking…", "control: a check is running");
@@ -248,7 +260,7 @@ test("P29 setup wizard: keyboard order, labels, one live step announcement, aria
     const [request] = await sentSince(ev, "completeFirstRun", 0);
     assert.ok(request, "Start sends while a tool check is still running");
     await answer(ev, request, "invalid or duplicate project id: my-app, a long refusal that has to wrap onto a second line inside the status area");
-    await checkStep("Ready 900x600, refusal showing", "ready", 3, { texts: 10, controls: 5 });
+    await checkStep("Ready 900x700, refusal showing", "ready", 4, { texts: 10, controls: 5 }, false);
 
     // Skip asks once, says the example project stays, and sends only skipFirstRun when confirmed; a refusal shows beside the buttons.
     await backTo(ev, "folder");
@@ -274,9 +286,10 @@ test("P29 setup wizard: keyboard order, labels, one live step announcement, aria
     await setValue(ev, "#frunFolder", "work\\Alpha");
     assert.equal((await footer(ev)).why, "Type the full folder path, starting with the drive, like C:\\.");
     await setValue(ev, "#frunFolder", "D:\\work\\Alpha");
+    await waitFor(`!document.querySelector("#frunNext").disabled`, "FOUND validated typed folder");
     assert.deepEqual(await ev(`document.querySelector('#frunName').value`), "Alpha", "the typed folder names the project");
-    await checkStep("Folder typed 900x600", "folder", 1, { texts: 6, controls: 5 });
-    await click(ev, "#frunNext"); await click(ev, "#frunNext");
+    await checkStep("Folder typed 900x700", "folder", 1, { texts: 6, controls: 5 });
+    await click(ev, "#frunNext"); await click(ev, "#frunNext"); assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
     mark = await sentCount(ev);
     await click(ev, "#frunStart");
     const typed = await sentSince(ev, "completeFirstRun", mark);

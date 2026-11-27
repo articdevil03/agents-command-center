@@ -194,7 +194,7 @@ test("P28 notice has no app privileges", async () => {
   assert.deepEqual(notice.options.webPreferences, { nodeIntegration: false, contextIsolation: true, sandbox: true });
   assert.equal("preload" in notice.options.webPreferences, false);
   const before = [...h.order];
-  assert.equal(h.ipcHandlers.size, 8, "all privileged channels checked");
+  assert.equal(h.ipcHandlers.size, 9, "all privileged channels checked");
   for (const handler of h.ipcHandlers.values()) assert.equal(await handler({ sender: notice.webContents, senderFrame: { url: "http://127.0.0.1:51234" } }, "obsidian://open?path=x"), undefined);
   assert.deepEqual(h.order, before); assert.deepEqual(h.external, []); assert.deepEqual(h.dialogCalls, []);
   await exit(h);

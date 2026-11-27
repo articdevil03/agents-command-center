@@ -11,7 +11,8 @@ import type { CliInventory, PermissionMode, PersistedSettings, SettingsState } f
 const EMPTY_SETTINGS: PersistedSettings = { notesVaultPath: null, defaultProjectFolder: "", permissionModes: {} };
 
 function freshInventory(): CliInventory {
-  return { instructionFiles: [], skills: [], mcpServers: [], plugins: [] };
+  return { instructionFiles: [], skills: [], mcpServers: [], plugins: [],
+    skillState: { status: "unknown", checkedAt: null }, mcpState: { status: "unknown", checkedAt: null }, pluginState: { status: "unknown", checkedAt: null } };
 }
 
 export function freshState(saved: PersistedSettings, vaultStatus: typeof initialVaultStatus = initialVaultStatus): SettingsState {

@@ -223,14 +223,19 @@
     const releaseInput = requireElement('[data-confirm-release="audit-uncertain"]');
     const safetyStart = window.__sent.length;
     unblockInput.value = "allow this seat to launch again ";
+    unblockInput.dispatchEvent(new Event("input", { bubbles: true }));
     requireElement('[data-unblock="alpha-dev.planner"]').click();
     releaseInput.value = `${releasePhrase} `;
+    releaseInput.dispatchEvent(new Event("input", { bubbles: true }));
     requireElement('[data-release="audit-uncertain"]').click();
     const wrongPhrasesNotSent = !window.__sent.slice(safetyStart).some((message) => ["unblockSeat", "releaseUnconfirmed", "releaseUnconfirmedSeat"].includes(message.type));
-    const wrongPhraseToastVisible = await waitToastVisible();
+    const wrongPhraseDisabled = requireElement('[data-unblock="alpha-dev.planner"]').disabled && requireElement('[data-release="audit-uncertain"]').disabled;
+    const wrongPhraseFeedback = [unblockInput, releaseInput].every((input) => input.parentElement.querySelector(".phrase-state")?.textContent === "Does not match yet");
     unblockInput.value = "allow this seat to launch again";
+    unblockInput.dispatchEvent(new Event("input", { bubbles: true }));
     requireElement('[data-unblock="alpha-dev.planner"]').click();
     releaseInput.value = releasePhrase;
+    releaseInput.dispatchEvent(new Event("input", { bubbles: true }));
     requireElement('[data-release="audit-uncertain"]').click();
     requireElement('[data-retry-kill="audit-uncertain"]').click();
     requireElement('[data-ack-notice="41"]').click();
@@ -238,7 +243,7 @@
     const release = window.__sent.filter((message) => message.type === "releaseUnconfirmed").at(-1);
     const retryKill = window.__sent.filter((message) => message.type === "killRun").at(-1);
     const ack = window.__sent.filter((message) => message.type === "ackLaunchNotice").at(-1);
-    check("wrong launch-safety phrases stay local and the exact typed phrases are sent", wrongPhrasesNotSent && wrongPhraseToastVisible && unblock?.confirm === unblockInput.value && release?.confirm === releaseInput.value && release.runId === "audit-uncertain" && retryKill?.runId === "audit-uncertain", { wrongPhrasesNotSent, wrongPhraseToastVisible, unblock, typedUnblockPhrase: unblockInput.value, release, typedReleasePhrase: releaseInput.value, retryKill });
+    check("wrong launch-safety phrases stay local and the exact typed phrases are sent", wrongPhrasesNotSent && wrongPhraseDisabled && wrongPhraseFeedback && unblock?.confirm === unblockInput.value && release?.confirm === releaseInput.value && release.runId === "audit-uncertain" && retryKill?.runId === "audit-uncertain", { wrongPhrasesNotSent, wrongPhraseDisabled, wrongPhraseFeedback, unblock, typedUnblockPhrase: unblockInput.value, release, typedReleasePhrase: releaseInput.value, retryKill });
     check("launch safety warns about a seat whose CLI cannot enforce read-only, and not about one that can", warning === "The Codex planner is warned about, the Claude reviewer is not." && ack?.id === 41, { warning, ack, warnedSeat: "alpha-dev.planner", enforcedSeat: "alpha-dev.reviewer1" });
 
     window.__ccDeliver({ type: "leaderLaunch", id: 9001, source: "Audit harness", seatName: "Coder", pending: true });

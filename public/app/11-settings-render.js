@@ -127,6 +127,18 @@
     const copy = tool?.installed === false ? `<small class="wrap">${cli === "copilot" ? "Choose Install here. If it fails, choose Try again. Use Cancel to stop, then Check again to refresh." : "Choose Install. If it fails, choose Try again, then Check again."}</small>${guide}` : "";
     return `<div class="crow tool-row" data-tool-row data-cli="${esc(cli)}"><span class="logo">${logo(cli, 18, 0)}</span><div class="d"><b>${esc(toolName(cli))}</b><small data-tool-subtitle title="${esc(subtitle)}">${esc(subtitle)}</small>${note}${installNote}${removeNote}${copy}</div><div class="tool-row-action" data-tool-row-action>${connected}${install}${cancelInstall}${remove}${connect}${login}${actionStatusMarkup(key)}${actionStatusMarkup(connectKey)}${actionStatusMarkup(loginKey)}${actionStatusMarkup(removeKey)}</div>${slot}</div>`;
   }
+  // The server's discovery states (skillState, mcpState, pluginState: known, unknown, stale, not-applicable): a check that failed is never "None installed".
+  function inventoryCount(state, count, noun) {
+    if (state?.status === "not-applicable") return `${noun}: not available for this tool`;
+    if (state?.status === "unknown") return count ? `${count} ${noun.toLowerCase()} found, maybe not all` : `${noun}: unknown`;
+    return `${count} ${noun.toLowerCase()}${state?.status === "stale" ? " (may be out of date)" : ""}`;
+  }
+  function inventoryEmpty(state, noun) {
+    if (state?.status === "unknown") return `<span class="sempty warn">Could not check ${noun}${state.reason ? ` (${esc(state.reason.replace(/\.$/, ""))})` : ""}. Use Check again.</span>`;
+    return `<span class="sempty">${state?.status === "not-applicable" ? "Not available for this tool" : "None installed"}</span>`;
+  }
+  const inventoryStale = (state, count = 0) => state?.status === "stale" ? `<p class="settings-help">Last checked ${esc(state.checkedAt ? agoText(state.checkedAt) : "a while ago")}, so this list may be out of date. Use Check again.</p>`
+    : state?.status === "unknown" && count ? `<p class="settings-help">The check did not finish${state.reason ? ` (${esc(state.reason.replace(/\.$/, ""))})` : ""}, so this list may be missing some. Use Check again.</p>` : "";
   function skillBlock(cli, inventory = {}) {
     const skillCount = Array.isArray(inventory.skills) ? inventory.skills.length : 0;
     const mcpItems = Array.isArray(inventory.mcpServers) ? inventory.mcpServers : [];
@@ -134,7 +146,7 @@
     const instructionItems = Array.isArray(inventory.instructionFiles) ? inventory.instructionFiles : [];
     const fileLabel = (path) => String(path ?? "").replaceAll("\\", "/").split("/").filter(Boolean).at(-1) || String(path ?? "");
     const instructions = instructionItems.map((item) => `<div class="sitem instruction-row"><span title="${esc(item.path)}">${esc(fileLabel(item.path))} <small>(${esc(item.scope)})</small></span></div>`).join("") || '<span class="sempty">None found</span>';
-    const counts = cli === "gemini" ? "Instruction files only. Gemini's MCP is not managed here" : `${skillCount} skills · ${mcpItems.length} MCP servers${cli === "claude" ? ` · ${pluginItems.length} plugins` : ""}`;
+    const counts = cli === "gemini" ? "Instruction files only. Gemini's MCP is not managed here" : `${inventoryCount(inventory.skillState, skillCount, "Skills")} · ${inventoryCount(inventory.mcpState, mcpItems.length, "MCP servers")} · ${inventoryCount(inventory.pluginState ?? (cli === "claude" ? null : { status: "not-applicable" }), pluginItems.length, "Plugins")}`;
     const header = `<div class="skill-head"><span class="logo">${logo(cli, 18, 0)}</span><div class="d"><b>${esc(CLI_LABEL[cli] ?? cli)}</b><small>${esc(counts)}</small></div></div>`;
     const instructionsBlock = `<div class="sblock"><div class="sh"><span>Instruction files</span></div>${instructions}</div>`;
     if (cli === "gemini") return `<section class="card skill-card" data-skill-cli="${cli}">${header}${instructionsBlock}</section>`;
@@ -146,13 +158,13 @@
     });
     const mcpFormKey = `mcp-${cli}`;
     const mcpForm = !canRemoveMcp ? "" : `<form class="settings-form" data-mcp-form="${cli}" ${openSettingsForms.has(mcpFormKey) ? "" : "hidden"}><input class="settings-input" name="name" maxlength="64" data-focus-key="mcp-name-${cli}" placeholder="Name, like github" aria-label="MCP name" required><input class="settings-input" name="commandOrUrl" data-focus-key="mcp-command-${cli}" placeholder="https://example.com/mcp or npx -y server" aria-label="HTTPS URL or command" required><div class="settings-actions"><button class="btn sm primary" type="submit" data-focus-key="mcp-submit-${cli}" ${settingsActionRunning(`mcp-add-${cli}`) ? "disabled" : ""}>Add MCP</button>${actionStatusMarkup(`mcp-add-${cli}`)}</div></form>`;
-    const mcp = `<div class="sblock"><div class="sh"><span>MCP servers</span>${canRemoveMcp ? `<button type="button" class="btn sm" data-settings-add="${mcpFormKey}" data-focus-key="${mcpFormKey}-toggle" aria-expanded="${String(openSettingsForms.has(mcpFormKey))}">+ Add</button>` : '<button type="button" class="btn sm" disabled>+ Add</button>'}</div>${!canRemoveMcp ? '<p class="settings-help">OpenCode MCP changes are not available yet. You can still use the tools already listed here.</p>' : ""}${inventory.inventoryError ? `<p class="settings-help">${esc(inventory.inventoryError)}</p>` : ""}${mcpRows.join("") || '<span class="sempty">None installed</span>'}${mcpForm}</div>`;
-    const skillsRows = (inventory.skills ?? []).map((name) => `<div class="sitem"><span title="${esc(name)}">${esc(name)}</span></div>`).join("") || '<span class="sempty">None installed</span>';
-    const skills = `<div class="sblock"><div class="sh"><span>Skills</span></div>${skillsRows}</div>`;
+    const mcp = `<div class="sblock"><div class="sh"><span>MCP servers</span>${canRemoveMcp ? `<button type="button" class="btn sm" data-settings-add="${mcpFormKey}" data-focus-key="${mcpFormKey}-toggle" aria-expanded="${String(openSettingsForms.has(mcpFormKey))}">+ Add</button>` : '<button type="button" class="btn sm" disabled>+ Add</button>'}</div>${!canRemoveMcp ? '<p class="settings-help">OpenCode MCP changes are not available yet. You can still use the tools already listed here.</p>' : ""}${inventory.inventoryError ? `<p class="settings-help">${esc(inventory.inventoryError)}</p>` : ""}${inventoryStale(inventory.mcpState, mcpItems.length)}${mcpRows.join("") || inventoryEmpty(inventory.mcpState, "MCP servers")}${mcpForm}</div>`;
+    const skillsRows = (inventory.skills ?? []).map((name) => `<div class="sitem"><span title="${esc(name)}">${esc(name)}</span></div>`).join("") || inventoryEmpty(inventory.skillState, "skills");
+    const skills = `<div class="sblock"><div class="sh"><span>Skills</span></div>${inventoryStale(inventory.skillState, skillCount)}${skillsRows}</div>`;
     const plugins = cli === "claude" ? `<div class="sblock"><div class="sh"><span>Plugins</span><button type="button" class="btn sm" data-settings-add="plugins-claude" data-focus-key="plugins-claude-toggle" aria-expanded="${String(openSettingsForms.has("plugins-claude"))}">+ Add</button></div>${pluginItems.map((name) => {
       const key = `plugin-remove-${name}`;
       return `<div class="sitem"><span title="${esc(name)}">${esc(name)}</span><span class="skill-row-actions"><button type="button" class="btn sm" data-setting-action="plugin-remove" data-name="${esc(name)}" data-focus-key="${esc(key)}" ${settingsActionRunning(key) ? "disabled" : ""}>Remove</button>${actionStatusMarkup(key)}</span></div>`;
-    }).join("") || '<span class="sempty">None installed</span>'}<form class="settings-form" data-plugin-form ${openSettingsForms.has("plugins-claude") ? "" : "hidden"}><input class="settings-input" name="name" maxlength="128" data-focus-key="plugin-name" placeholder="Claude Code plugin identifier" aria-label="Plugin name" required><div class="settings-actions"><button class="btn sm primary" type="submit" data-focus-key="plugin-submit" ${settingsActionRunning("plugin-add") ? "disabled" : ""}>Install plugin</button>${actionStatusMarkup("plugin-add")}</div></form></div>` : "";
+    }).join("") || inventoryEmpty(inventory.pluginState, "plugins")}${inventoryStale(inventory.pluginState, pluginItems.length)}<form class="settings-form" data-plugin-form ${openSettingsForms.has("plugins-claude") ? "" : "hidden"}><input class="settings-input" name="name" maxlength="128" data-focus-key="plugin-name" placeholder="Claude Code plugin identifier" aria-label="Plugin name" required><div class="settings-actions"><button class="btn sm primary" type="submit" data-focus-key="plugin-submit" ${settingsActionRunning("plugin-add") ? "disabled" : ""}>Install plugin</button>${actionStatusMarkup("plugin-add")}</div></form></div>` : "";
     return `<section class="card skill-card" data-skill-cli="${cli}">${header}${instructionsBlock}${skills}${mcp}${plugins}</section>`;
   }
   function updateVaultControls() {
@@ -186,15 +198,19 @@
     const notice = tab.fixedCrew?.notice ? ` ${esc(tab.fixedCrew.notice)}` : "";
     return `<section class="settings-section" id="s-crew" data-section="crew"><h3>Crew and models · ${esc(tabLabel(tab.id))}</h3><p class="settings-help" data-crew-unavailable>Crew and models unavailable.${notice}</p></section>`;
   }
-  // The fixed crew's section is one element kept across draws: what is typed, the caret, focus and open Instructions survive every broadcast.
-  function fillSettingsBody(body, content) {
-    const tab = currentTab(), fixed = fixedCrewReady(tab) ? fixedCrewUi.section(tab) : null, set = body.firstElementChild;
-    if (fixed && set?.classList.contains("set") && fixed.parentNode === set) {
-      for (const child of [...set.children]) if (child !== fixed) child.remove();
-      fixed.insertAdjacentHTML("afterend", content);
+  // The fixed crew's section and Memory's (public/memory/editor.js, right after Work rules) are elements kept across draws: what is typed,
+  // the caret, focus and open Instructions survive every broadcast. `before` and `after` are the sections drawn around Memory.
+  function fillSettingsBody(body, before, after) {
+    const tab = currentTab(), fixed = fixedCrewReady(tab) ? fixedCrewUi.section(tab) : null, memory = memoryUi?.render() ?? null, set = body.firstElementChild;
+    if (set?.classList.contains("set") && (fixed ? fixed.parentNode === set : memory?.parentNode === set)) {
+      for (const child of [...set.children]) if (child !== fixed && child !== memory) child.remove();
+      if (memory) { if (memory.parentNode !== set) set.append(memory); memory.insertAdjacentHTML("beforebegin", before); memory.insertAdjacentHTML("afterend", after); }
+      else fixed.insertAdjacentHTML("afterend", before + after);
+      if (fixed && set.firstElementChild !== fixed) set.prepend(fixed);
       return;
     }
-    body.innerHTML = `<div class="set">${content}</div>`;
+    body.innerHTML = `<div class="set">${before}${memory ? "<i data-memory-slot></i>" : ""}${after}</div>`;
+    body.querySelector("[data-memory-slot]")?.replaceWith(memory);
     if (fixed) body.firstElementChild.prepend(fixed);
   }
   const fixedCrewUi = window.CC_FIXED_CREW?.init?.({
@@ -202,6 +218,27 @@
     send: (message) => send(message), newRequestId, togglePopover, confirmAction, setLayer, openModelPicker: (...args) => openModelPicker(...args),
     openSettings: (...args) => openSettings(...args), renderSettings: () => renderSettings(), renderStatus: () => { const tab = currentTab(); if (tab) renderStatusLine(tab); }, connected: () => connState === "on", get state() { return serverState; }, askForChanges: () => askForChanges(),
   }) ?? null;
+  // Settings, Gates (public/gates/settings.js): the selected fixed tab's workflow gates, global and for that tab.
+  const gatesUi = window.CC_GATES?.createSettings?.({ $, esc, newRequestId, tabLabel, confirmAction, send: (message) => send(message), connected: () => connState === "on",
+    get state() { return serverState; }, currentTab: () => currentTab(), renderSettings: () => { if (!$("setModal").hidden) renderSettings(); } }) ?? null;
+  // Settings, Work rules (public/work-rules/editor.js) and the Leader's rule-change card (proposal.js): the default list, or the selected fixed tab's own list.
+  // Built only when those scripts loaded, so a page without them reads none of these helpers.
+  const workRulesUi = window.CC_WORK_RULES?.createEditor ? createWorkRulesUi(window.CC_WORK_RULES) : null;
+  function createWorkRulesUi(W) {
+    const page = { esc, confirmAction, showToast, connected: () => connState === "on", get state() { return serverState; }, render: () => { if (!$("setModal").hidden) renderSettings(); }, request: (payload) => { const requestId = newRequestId(); return send({ ...payload, requestId }) ? requestId : null; } };
+    W.initProposals?.(page);
+    const ui = W.createEditor(page, { uid: "settings", variant: "settings", tab: () => { const tab = currentTab(); return tab?.fixedCrew ? { id: tab.id, name: tab.name, selected: serverState?.selectedTabId === tab.id } : null; } });
+    ui.bind($("setBody"));
+    return ui;
+  }
+  // Settings, Memory (public/memory/editor.js, view.js) and the Leader's memory-change card (proposal.js): one tab's notes and handover.
+  const memoryUi = window.CC_MEMORY?.createEditor ? createMemoryUi(window.CC_MEMORY) : null;
+  function createMemoryUi(M) {
+    const page = { esc, confirmAction, showToast, connected: () => connState === "on", link: () => socket, get state() { return serverState; }, selectTab: (tabId) => selectTabFromUser(tabId),
+      render: () => { if (!$("setModal").hidden) renderSettings(); }, request: (payload) => { const requestId = newRequestId(); return send({ ...payload, requestId }) ? requestId : null; } };
+    M.initProposals?.(page);
+    return M.createEditor(page);
+  }
   // CLIs added by their start command (Agent Client Protocol). Each can take any seat from the model menu, in Full access only.
   function settingsAcpSection() {
     const rows = (serverState?.acpClis ?? []).map((cli) => `<div class="crow" data-acp-row="${esc(cli.id)}"><span class="logo">${logo(cli.kind, 18, 0)}</span><div class="d"><b title="${esc(cli.name)}">${esc(cli.name)}</b><small title="${esc([cli.program, ...cli.args].join(" "))}">${esc([cli.program, ...cli.args].join(" "))}</small></div><div class="tool-row-action"><button type="button" class="btn sm danger" data-setting-action="acp-remove" data-id="${esc(cli.id)}" data-name="${esc(cli.name)}" data-focus-key="acp-remove-${esc(cli.id)}">Remove</button>${actionStatusMarkup(`acp-remove-${cli.id}`)}</div></div>`).join("") || '<div class="crow note"><span class="muted">No ACP CLIs added yet.</span></div>';
@@ -212,7 +249,7 @@
     const snapshot = settingsFocusSnapshot(body);
     if (fresh) settingsEdits.clear();
     const drafts = fresh ? new Map() : settingsDraftSnapshot(body);
-    const sections = [...(currentTab() ? [["crew", "Crew and models"]] : []), ["tools", "AI tools"], ["acp", "ACP CLIs"], ["github", "GitHub"], ["vault", "Notes vault"], ["folders", "Folders"], ["skills", "Skills and MCP"], ["appearance", "Appearance"], ["behaviour", "Behaviour"]];
+    const sections = [...(currentTab() ? [["crew", "Crew and models"]] : []), ...(gatesUi && currentTab()?.fixedCrew ? [["gates", "Gates"]] : []), ...(workRulesUi ? [["workrules", "Work rules"]] : []), ...(memoryUi ? [["memory", "Memory"]] : []), ["tools", "AI tools"], ["acp", "ACP CLIs"], ["github", "GitHub"], ["vault", "Notes vault"], ["folders", "Folders"], ["skills", "Skills and MCP"], ["appearance", "Appearance"], ["behaviour", "Behaviour"]];
     if (!sections.some(([id]) => id === settingsSection)) settingsSection = sections[0][0];
     const settings = serverState?.settings ?? {};
     nav.innerHTML = `<h2>Settings</h2>${sections.map(([id, label]) => `<button type="button" data-settings-section="${id}" data-focus-key="settings-nav-${id}" aria-current="${String(settingsSection === id)}">${label}</button>`).join("")}`;
@@ -237,16 +274,16 @@
     const refreshing = refreshState?.status === "running";
     const permission = "Notification" in window ? Notification.permission : "unsupported";
     const notificationsOn = Boolean(settingValue("notificationsEnabled"));
-    const content = `${settingsCrewUnavailable()}
-      <section class="settings-section" id="s-tools" data-section="tools"><h3>AI tools<button type="button" class="btn sm" data-settings-refresh data-focus-key="settings-refresh"${refreshing ? " disabled" : ""}>${refreshing ? "Checking…" : "Check again"}</button></h3><div class="card tool-card">${toolRows}</div><p class="settings-help">${refreshing ? "Checking every CLI…" : refreshState?.status === "done" ? `Checked ${esc(agoText(refreshState.at))}. ` : refreshState?.status === "failed" ? "Could not check just now. Try again. " : ""}Installed and signed in are checked separately; Install runs the maker's own installer in the background and asks first.</p></section>
+    const before = `${settingsCrewUnavailable()}${gatesUi?.section(currentTab()) ?? ""}${workRulesUi?.html() ?? ""}`;
+    const after = `<section class="settings-section" id="s-tools" data-section="tools"><h3>AI tools<button type="button" class="btn sm" data-settings-refresh data-focus-key="settings-refresh"${refreshing ? " disabled" : ""}>${refreshing ? "Checking…" : "Check again"}</button></h3><div class="card tool-card">${toolRows}</div><p class="settings-help">${refreshing ? "Checking every CLI…" : refreshState?.status === "done" ? `Checked ${esc(agoText(refreshState.at))}. ` : refreshState?.status === "failed" ? "Could not check just now. Try again. " : ""}Installed and signed in are checked separately; Install runs the maker's own installer in the background and asks first.</p></section>
       ${settingsAcpSection()}
       <section class="settings-section" id="s-github" data-section="github"><h3>GitHub</h3><div class="card"><div class="crow github-row"><span class="logo">${logo("github", 18, 0)}</span><div class="d"><b title="${esc(githubTitle)}">${esc(githubTitle)}</b><small class="wrap">${esc(githubSubtitle)}</small></div><div class="ra"><button type="button" class="btn sm" data-setting-action="github-login" data-focus-key="github-login" ${githubBusy || github.connected === true ? "disabled" : ""}>${github.connected === true ? "Connected" : "Connect"}</button></div><div class="cli-login-slot" data-cli-login-slot="github"></div></div></div></section>
       <section class="settings-section" id="s-vault" data-section="vault"><h3>Notes vault</h3><div class="card"><div class="crow vault-row" data-vault-row><span class="logo">${logo("obsidian", 18, 0)}</span><div class="d"><b>Obsidian vault</b><small><span class="vault-path-wrap">${vaultPathControl}</span><span class="vault-separator"> · </span><span id="vaultConnectionStatus" class="${vaultConnectedClass}">${vaultStatus}</span></small></div><div class="ra settings-actions">${canBrowse ? '<button type="button" class="btn sm" data-setting-action="vault-browse" data-focus-key="vault-browse">Browse</button>' : ""}<button type="button" class="btn sm" data-setting-action="vault-toggle" data-focus-key="vault-toggle" ${settingsActionRunning("vault-save") || (!vaultPath.trim() && !savedVaultPath) ? "disabled" : ""}>${vaultToggleText}</button>${actionStatusMarkup("vault-save")}</div></div></div><p class="settings-help vault-help">Your leader can read and write this vault. Save also keeps a copy of the handover here. Disconnecting leaves your notes where they are.</p></section>
       <section class="settings-section" id="s-folders" data-section="folders"><h3>Folders${project ? ` · ${esc(project.name)}` : ""}</h3><div class="card folder-card">${projectFolderRow}${tabFolders || '<div class="crow"><span class="muted">No tabs are available.</span></div>'}</div><p class="settings-help folder-help">Each tab's crew works in its own folder (no CLI is held to it by a sandbox). A folder can change only while that tab is idle; new tabs start in the project folder.</p><div class="card folder-default" style="margin-top:12px"><div class="settings-row"><label class="field"><span class="lbl">Default folder for new projects</span><input class="settings-input" id="defaultProjectFolder" value="${esc(defaultFolder)}" data-focus-key="default-folder" placeholder="Choose a folder"></label><div class="settings-actions">${canBrowse ? '<button type="button" class="btn sm" data-setting-action="folder-browse" data-focus-key="folder-browse">Browse</button>' : ""}<button type="button" class="btn sm primary" data-setting-action="folder-save" data-focus-key="folder-save" ${settingsActionRunning("folder-save") ? "disabled" : ""}>Save folder</button>${actionStatusMarkup("folder-save")}</div></div></div></section>
-      <section class="settings-section" id="s-skills" data-section="skills"><h3>Skills and MCP</h3><p class="settings-help sintro">Tools available to your agents, and the instruction files each CLI found. MCP and plugin Add and Remove run the CLI's own command and ask first.</p><div class="skills-grid">${["claude", "codex", "opencode", "gemini"].map((cli) => skillBlock(cli, settings.skills?.[cli])).join("")}</div></section>
+      <section class="settings-section" id="s-skills" data-section="skills"><h3>Skills and MCP<button type="button" class="btn sm" data-settings-refresh data-focus-key="skills-refresh"${refreshing ? " disabled" : ""}>${refreshing ? "Checking…" : "Check again"}</button></h3><p class="settings-help sintro">Tools available to your agents, and the instruction files each CLI found. MCP and plugin Add and Remove run the CLI's own command and ask first.</p><div class="skills-grid">${["claude", "codex", "opencode", "gemini"].map((cli) => skillBlock(cli, settings.skills?.[cli])).join("")}</div></section>
       <section class="settings-section" id="s-appearance" data-section="appearance"><h3>Appearance</h3><div class="theme" role="radiogroup" aria-label="Appearance">${themes.map(([value, label, background, side]) => `<button type="button" role="radio" data-theme="${value}" aria-checked="${String(activeTheme === value)}" data-focus-key="theme-${value}"><span class="sw" style="background:${background}"><i style="background:${side}"></i><i></i></span>${label}</button>`).join("")}</div><p class="settings-help">${activeTheme === "system" ? "Following your PC: it switches by itself when Windows does." : "Remembered on this PC."}</p></section>
       <section class="settings-section" id="s-behaviour" data-section="behaviour"><h3>Behaviour</h3><div class="card">${settingSwitch("notificationsEnabled", "Notifications", "A desktop notice when a seat finishes, fails or needs you", settingValue("notificationsEnabled"), false, notificationsOn && permission === "denied" ? '<small class="wrap" style="color:var(--danger-text)">Blocked by the browser for this page. Allow notifications in the site settings, or nothing will show.</small>' : notificationsOn && permission === "unsupported" ? '<small class="wrap">This window cannot show desktop notices.</small>' : "")}${settingSwitch("bellEnabled", "Completion sound", "A short chime when a seat finishes, fails or needs you, with Notifications on or off. The speaker in the top bar switches it too and sets its volume", settingValue("bellEnabled"))}</div></section>`;
-    fillSettingsBody(body, content);
+    fillSettingsBody(body, before, after);
     cliLoginUi?.mount(body, "settings"); // each tool row's sign-in panel, the same element every time
     cliKeyUi?.mount(body, "settings");
     // Order matters: the content (with the fixed crew section) is in place first, so the scroll position is put back on the full height, not cut to a shorter Settings.
@@ -254,108 +291,6 @@
     updateVaultControls();
     restoreSettingsFocus(body, snapshot);
     fixRadios(body);
-    nav.querySelectorAll("[data-settings-section]").forEach((button) => button.addEventListener("click", () => {
-      closePopovers(); // a menu over Settings belongs to the section it was opened in
-      settingsSection = button.dataset.settingsSection; settingsScrollLock = Date.now(); markSettingsNav(); const target = body.querySelector(`#s-${CSS.escape(settingsSection)}`); if (target) body.scrollTop = target.offsetTop - 20; button.focus({ preventScroll: true });
-    }));
-    body.onscroll = () => { trackSettingsScroll(); closeScrolledMenus(); };
-    body.querySelectorAll("[data-theme]").forEach((button) => button.addEventListener("click", () => {
-      setTheme(button.dataset.theme); renderSettings();
-      body.querySelector(`[data-theme="${CSS.escape(activeTheme)}"]`)?.focus({ preventScroll: true });
-    }));
-    $("vaultPath").addEventListener("input", updateVaultControls);
-    body.querySelector("[data-settings-refresh]")?.addEventListener("click", () => {
-      const requestId = newRequestId(), previous = refreshState;
-      refreshState = { status: "running", at: Date.now(), requestId }; // before the send: a local server's answer can arrive inside it
-      if (!send({ type: "refreshSettings", requestId })) { refreshState = previous; return; }
-      renderSettings();
-      // The server answers success and failure alike; if it never answers at all, "Checking…" does not stay on forever.
-      setTimeout(() => { if (refreshState?.status === "running" && refreshState.requestId === requestId) { refreshState = { status: "failed", at: Date.now() }; if (!$("setModal").hidden) renderSettings(); } }, REFRESH_WAIT_MS);
-    });
-    body.querySelectorAll("[data-settings-add]").forEach((button) => button.addEventListener("click", () => {
-      const key = button.dataset.settingsAdd;
-      if (openSettingsForms.has(key)) openSettingsForms.delete(key); else openSettingsForms.add(key);
-      renderSettings();
-    }));
-    body.querySelectorAll("[data-settings-help]").forEach((button) => button.addEventListener("click", () => {
-      const cli = button.dataset.settingsHelp;
-      if (openSettingsHelp.has(cli)) openSettingsHelp.delete(cli); else openSettingsHelp.add(cli);
-      renderSettings();
-    }));
-    body.querySelectorAll("[data-setting]").forEach((button) => button.addEventListener("click", () => {
-      const key = button.dataset.setting; const next = button.getAttribute("aria-checked") !== "true";
-      if (send({ type: "updateClientPref", key, value: next })) {
-        clientPrefOverrides.set(key, next);
-        if (key === "bellEnabled") renderSoundButton();
-        if (key === "notificationsEnabled" && next && "Notification" in window && Notification.permission === "default") Promise.resolve(Notification.requestPermission()).then(() => { if (!$("setModal").hidden) renderSettings(); }).catch(() => {});
-      }
-      renderSettings(); body.querySelector(`[data-setting="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
-    }));
-    body.querySelectorAll("[data-setting-action]").forEach((button) => button.addEventListener("click", () => {
-      const action = button.dataset.settingAction; const cli = button.dataset.cli; const name = button.dataset.name;
-      if (action === "vault-browse") { pickFolder((folder) => { if ($("setModal").hidden) return; $("vaultPath").value = folder; settingsEdits.add("vault-path"); updateVaultControls(); }); return; }
-      if (action === "folder-browse") { pickFolder((folder) => { $("defaultProjectFolder").value = folder; settingsEdits.add("default-folder"); }); return; }
-      if (action === "tab-folder-browse") { const tabId = button.dataset.tabId; pickFolder((folder) => send({ type: "changeFolder", tabId, folder })); return; }
-      if (action === "project-folder-browse") { const projectId = currentProject()?.id; if (projectId) pickFolder((folder) => send({ type: "changeProjectFolder", projectId, folder })); return; }
-      let payload = null; let key = ""; let confirmation = null;
-      if (action === "cancel-cli-install") {
-        const progress = serverState?.settings?.catalogTools?.[cli]?.action;
-        if (progress?.kind !== "install" || !(progress.status === "running" || progress.reason === "cleanupUnconfirmed") || settingsActionRunning(`cancel-install-${cli}`)) return;
-        sendSettingsAction(`cancel-install-${cli}`, { type: "cancelCliInstall", cli, installRequestId: progress.requestId });
-        renderSettings(); return;
-      }
-      if (action === "install-cli") {
-        if (cli === "opencode" || cli === "copilot") {
-          const tool = settingsToolFacts(cli), active = installBusy();
-          if (cliLoginUi?.busy() || active || settingsActionRunning(`install-${cli}`) || (tool?.installed !== false && !(tool?.installed === true && tool.supportedVersion !== true))) return;
-        }
-        key = `install-${cli}`; payload = { type: "installCli", cli, confirm: true }; confirmation = { title: `Install ${toolName(cli)}?`, body: `${installConsent(cli)} Signing in comes after.`, ok: "Install" };
-      }
-      if (action === "remove-cli-install") {
-        const tool = settingsToolFacts(cli);
-        const retry = tool?.action?.kind === "remove" && tool.action.status === "failed" && tool.action.message === "Some files could not be removed. Close programs that use them and try again.";
-        if (!["opencode", "copilot"].includes(cli) || (!(tool?.installed === true && tool.managedInstall === true) && !retry) || settingsActionRunning(`remove-install-${cli}`)) return;
-        key = `remove-install-${cli}`; payload = { type: "removeCliInstall", cli, confirm: true };
-        confirmation = { title: `Remove ${toolName(cli)} from this PC?`, body: "Command Center installed it for your Windows account. This removes that copy only. Your sign-in and settings stay.", ok: "Remove", danger: true };
-      }
-      if (action === "connect-cli") {
-        if (!settingsCanConnect(cli, settingsToolFacts(cli)) || settingsActionRunning(`connect-${cli}`)) return;
-        key = `connect-${cli}`; payload = { type: "registerCatalogCli", cli, confirm: true };
-      }
-      if (action === "login-cli") { if (cliLoginUi?.start(cli)) renderSettings(); return; } // sends only {type, requestId, cli} (login.js)
-      if (action === "github-login") { if (cliLoginUi?.start("github")) renderSettings(); return; }
-      if (action === "vault-toggle") {
-        key = "vault-save";
-        const selected = $("vaultPath").value.trim(); const saved = String(settings.vault?.path ?? "");
-        payload = { type: "setNotesVault", path: saved && selected === saved ? null : selected || null };
-      }
-      if (action === "folder-save") { key = "folder-save"; payload = { type: "setDefaultProjectFolder", folder: $("defaultProjectFolder").value.trim() }; }
-      if (action === "mcp-remove") { key = `mcp-remove-${cli}-${name}`; payload = { type: "mcpRemove", cli, name, confirm: true }; confirmation = { title: `Remove ${name} from ${CLI_LABEL[cli]}?`, body: `Runs ${CLI_LABEL[cli]}'s own remove command. Agents lose this tool from their next session.`, ok: "Remove", danger: true }; }
-      if (action === "acp-remove") { key = `acp-remove-${button.dataset.id}`; payload = { type: "removeAcpCli", id: button.dataset.id }; confirmation = { title: `Remove ${name}?`, body: `${name} leaves the ACP CLI list. A tab that leads with it must pick another CLI first.`, ok: "Remove", danger: true }; }
-      if (action === "plugin-remove") { key = `plugin-remove-${name}`; payload = { type: "pluginUninstall", name, confirm: true }; confirmation = { title: `Remove the ${name} plugin?`, body: "Runs Claude Code's own uninstall command.", ok: "Remove", danger: true }; }
-      if (!payload) return;
-      const run = () => { const sentId = sendSettingsAction(key, payload); if (sentId) renderSettings(); };
-      if (confirmation) confirmAction(confirmation, run, button); else run();
-    }));
-    body.querySelectorAll("[data-mcp-form]").forEach((form) => form.addEventListener("submit", (event) => {
-      event.preventDefault(); const cli = form.dataset.mcpForm; const name = form.elements.name.value.trim(); const commandOrUrl = form.elements.commandOrUrl.value.trim();
-      const error = window.CC_FIRST_RUN_CATALOG.mcpInputValid(name, commandOrUrl);
-      if (error) { showToast(error); return; }
-      const key = `mcp-add-${cli}`;
-      // The Settings text promises "Add and Remove ... ask first": an MCP tool is a program that runs on this PC.
-      confirmAction({ title: `Add ${name} to ${CLI_LABEL[cli]}?`, body: `Runs ${CLI_LABEL[cli]}'s own add command for ${commandOrUrl}. Agents get this tool from their next session and it runs on this PC, so only add one you trust.`, ok: "Add" },
-        () => { if (sendSettingsAction(key, { type: "mcpAdd", cli, name, commandOrUrl })) renderSettings(); }, event.submitter ?? document.activeElement);
-    }));
-    body.querySelector("[data-acp-form]")?.addEventListener("submit", (event) => {
-      event.preventDefault(); const name = event.currentTarget.elements.name.value.trim(); const command = event.currentTarget.elements.command.value.trim();
-      if (!name || !command) return;
-      confirmAction({ title: `Add ${name}?`, body: `Command Center will start ${command} from your PC when you pick ${name} as a leader. It runs with Full access, so only add a CLI you trust.`, ok: "Add" },
-        () => { if (sendSettingsAction("acp-add", { type: "addAcpCli", name, command })) renderSettings(); }, event.submitter ?? document.activeElement);
-    });
-    body.querySelector("[data-plugin-form]")?.addEventListener("submit", (event) => {
-      event.preventDefault(); const name = event.currentTarget.elements.name.value.trim(); if (!name) return;
-      confirmAction({ title: `Install the ${name} plugin?`, body: "Runs Claude Code's own plugin install command. A plugin can run code on this PC, so only install one you trust.", ok: "Install" },
-        () => { if (sendSettingsAction("plugin-add", { type: "pluginInstall", name })) renderSettings(); }, event.submitter ?? document.activeElement);
-    });
+    wireSettingsEditors(body, nav, settings);
   }
 

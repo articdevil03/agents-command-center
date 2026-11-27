@@ -1,3 +1,4 @@
+import { assertCrewAdapter, type CrewPolicyReader } from "./leader/crew-policy.ts";
 import { resolve } from "node:path";
 import { plainFailure, vendorRemedy } from "./leader-common/plain-failure.ts";
 import { StringDecoder } from "node:string_decoder";
@@ -15,13 +16,9 @@ const KILL_GRACE_MS = 200;
 const CODEX_KNOWN: ReadonlyArray<string | RegExp> = [/^Codex did not start within \d+ seconds$/, "Codex did not answer the turn request", "Codex did not return a thread"];
 const CODEX_TURN_FAILED = (reason: string, raw = ""): string => plainFailure("Codex", "", [], vendorRemedy("Codex", raw) ?? "The Codex leader turn failed. Try again.", reason);
 
-export type CodexPolicy = { approvalPolicy: string; sandbox: string; sandboxPolicy: Record<string, unknown> };
-export function codexPolicy(mode: PermissionMode, folder: string, vaultPath: string | null = null): CodexPolicy {
-  if (mode === "bypass") return { approvalPolicy: "never", sandbox: "danger-full-access", sandboxPolicy: { type: "dangerFullAccess" } };
-  if (mode === "plan") return { approvalPolicy: "on-request", sandbox: "read-only", sandboxPolicy: { type: "readOnly", networkAccess: false } };
-  const workspace = { type: "workspaceWrite", writableRoots: [...new Set([resolve(folder), ...(vaultPath ? [resolve(vaultPath)] : [])])], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
-  return { approvalPolicy: mode === "ask" ? "untrusted" : "on-request", sandbox: "workspace-write", sandboxPolicy: workspace };
-}
+import { codexPolicy } from "./leader-codex/crew-policy.ts";
+export { codexPolicy } from "./leader-codex/crew-policy.ts";
+export type { CodexPolicy } from "./leader-codex/crew-policy.ts";
 
 export type CodexLeaderDeps = {
   tools: LeaderToolSpec[];
@@ -37,7 +34,8 @@ export type CodexLeaderDeps = {
 
 type Json = Record<string, any>;
 
-export function createCodexLeader(seat: LeaderSeat, tabFolder: string, cb: LeaderCallbacks, deps: CodexLeaderDeps): LeaderHandle {
+export function createCodexLeader(seat: LeaderSeat, tabFolder: string, cb: LeaderCallbacks, deps: CodexLeaderDeps & { crewOnly?: CrewPolicyReader }): LeaderHandle {
+  assertCrewAdapter("codex", deps.crewOnly ?? (() => true));
   let model = seat.model;
   let mode: PermissionMode = deps.mode;
   let stopped = false;
@@ -285,6 +283,7 @@ export function createCodexLeader(seat: LeaderSeat, tabFolder: string, cb: Leade
   const ready = deadline((async () => {
     await request("initialize", { clientInfo: { name: "command-center", title: "Command Center", version: "1.0.0" }, capabilities: { experimentalApi: true } });
     write({ method: "initialized" });
+    assertCrewAdapter("codex", deps.crewOnly ?? (() => true));
     const policy = codexPolicy(effectiveMode(), tabFolder, deps.vaultPath?.());
     const started = await request("thread/start", {
       cwd: resolve(tabFolder), model, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox,
@@ -299,6 +298,8 @@ export function createCodexLeader(seat: LeaderSeat, tabFolder: string, cb: Leade
   const inputOf = (text: string, images: string[]): Json[] => [{ type: "text", text, text_elements: [] }, ...images.map((path) => ({ type: "localImage", path }))];
 
   async function startTurn(text: string, images: string[]): Promise<void> {
+    try { assertCrewAdapter("codex", deps.crewOnly ?? (() => true)); }
+    catch (error) { die((error as Error).message); return; }
     const policy = codexPolicy(effectiveMode(), tabFolder, deps.vaultPath?.());
     turnModel = model;
     turnId = null;
@@ -364,7 +365,7 @@ export function createCodexLeader(seat: LeaderSeat, tabFolder: string, cb: Leade
   // The model for the NEXT turn: Codex takes it per turn/start.
   const setModel = (next: string): Promise<boolean> => { if (stopped || dead) return Promise.resolve(false); model = next; return Promise.resolve(true); };
   // A running turn keeps the policy it started with, so a change mid-turn would only look applied: refuse it.
-  const setPermissionMode = (next: PermissionMode): Promise<boolean> => { if (stopped || dead || turnOpen) return Promise.resolve(false); mode = next; return Promise.resolve(true); };
+  const setPermissionMode = (next: PermissionMode): Promise<boolean> => { assertCrewAdapter("codex", deps.crewOnly ?? (() => true)); if (stopped || dead || turnOpen) return Promise.resolve(false); mode = next; return Promise.resolve(true); };
 
   return { send, steer, stop, isDead: () => stopped || dead, setModel, setPermissionMode, getPermissionMode: () => permissionModeForSdk(mode), modeLocked: () => turnOpen, process: () => leaderProcessState(child, killFailed) };
 }

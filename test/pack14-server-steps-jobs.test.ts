@@ -72,7 +72,8 @@ test("B: the step line is cleared when a reply ends with a step still running, o
   await withServer({}, async (server, c) => {
     for (const cli of CLIS) {
       const running = (tab: string, from: number) => c.wait(() => c.labels(tab, from).includes("Running a command"), `${cli}: the step shows`, 10_000);
-      const cleared = (tab: string, from: number, how: string) => {
+      const cleared = async (tab: string, from: number, how: string) => {
+        await c.wait(() => c.tabState(tab).leaderActivity === null && !c.tabState(tab).derived.leaderTurnActive, `${cli} ${how}: cleared state`);
         const seen = c.labels(tab, from);
         assert.equal(seen.at(-1), null, `${cli} ${how}: the last thing sent is a clear: ${JSON.stringify(seen)}`);
         assert.equal(c.tabState(tab).leaderActivity, null, `${cli} ${how}: the state holds nothing`);
@@ -83,7 +84,7 @@ test("B: the step line is cleared when a reply ends with a step still running, o
       await c.start(tab, RUNNING[cli]([{ say: "ok" }]));
       await running(tab, from);
       await c.finished(tab, 1, `${cli}: ends`);
-      cleared(tab, from, "end");
+      await cleared(tab, from, "end");
       assert.ok(c.messages.findLastIndex((m) => m.type === "leaderActivity" && m.tabId === tab) < c.messages.findLastIndex((m) => m.type === "chatDone" && m.tabId === tab), `${cli}: cleared before chatDone`);
       // The next reply on the same tab starts clean: the step the last one left open is not remembered (it would hide "Thinking" and the quiet while the answer is written).
       from = c.messages.length;
@@ -100,21 +101,21 @@ test("B: the step line is cleared when a reply ends with a step still running, o
       late.close();
       c.send({ type: "stopAll" });
       await c.wait(() => c.failed(tab) >= 1, `${cli}: the stopped reply reports`, 10_000); await sleep(150);
-      cleared(tab, from, "stop");
+      await cleared(tab, from, "stop");
       // 3. the leader dies while the step runs
       tab = tabOf(cli, 4); from = c.messages.length;
       await c.start(tab, RUNNING[cli](DIE[cli]));
       await running(tab, from);
       if (cli === "claude") server.child.send("end-query");
       await c.wait(() => c.failed(tab) >= 1, `${cli}: the death reports`, 15_000); await sleep(150);
-      cleared(tab, from, "death");
+      await cleared(tab, from, "death");
       // 4. Clear while the step runs
       tab = tabOf(cli, 5); from = c.messages.length;
       await c.start(tab, RUNNING[cli]([PAUSE[cli]]));
       await running(tab, from);
       c.send({ type: "clear", tabId: tab });
       await c.wait(() => c.messages.slice(from).some((m) => m.type === "chatCleared" && m.tabId === tab), `${cli}: cleared`, 10_000); await sleep(150);
-      cleared(tab, from, "clear");
+      await cleared(tab, from, "clear");
     }
   });
 });

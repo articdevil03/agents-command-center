@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -68,18 +69,20 @@ test("FCG findings require complete triage and outstanding FIX blocks shipping",
   f.run("checkpoint");
   assert.throws(() => f.action("fix", { batch: [] }), /one sequential batch/);
   const fix = f.action("fix", { batch: ["f1"], change: "logic" });
-  assert.throws(() => f.action("fix", { batch: ["f1"] }), /reservation/);
+  assert.throws(() => f.action("fix", { batch: ["f1"] }), /verify_task_evidence/);
   f.finish(fix); f.verify(fix);
   f.run("check", { checkName: "unit" }); f.run("review", { resolved: ["f1"] }); f.run("commit");
 });
 test("FCG fingerprints catch same-size edits names additions deletions and shared inputs", (t) => {
-  const f = fixture(t, { paths: ["a.txt", "new.txt", "nested"], consumers: ["consumer"], sharedInputs: ["shared"] });
-  f.approve(); f.run("build"); f.run("check", { checkName: "unit" }); f.run("review");
+  const f = fixture(t, { paths: ["a.txt", "new.txt", "nested"], consumers: ["consumer"], sharedInputs: ["shared"], integration: true,
+    risk: { level: "standard", reason: "Fingerprint coverage includes consumers and shared inputs", paths: ["a.txt", "consumer", "shared"], verification: ["Focused fingerprint check"] },
+    flagReasons: { visibleWork: "Filesystem checks only", large: "One contained block", integration: "Consumers and shared inputs require final coverage", design: "No visual changes" } });
+  f.approve(); f.run("build"); f.run("check", { checkName: "unit" }); f.run("review"); f.run("final");
   const initial = f.get().revision.digest;
   writeFileSync(join(f.project, "unrelated"), "outside coverage"); f.run("commit"); assert.equal(f.get().revision.digest, initial);
   for (const mutate of [() => writeFileSync(join(f.project, "a.txt"), "two"), () => writeFileSync(join(f.project, "new.txt"), "new"), () => unlinkSync(join(f.project, "a.txt")), () => { mkdirSync(join(f.project, "nested")); writeFileSync(join(f.project, "nested/child"), "new"); }, () => writeFileSync(join(f.project, "consumer"), "read"), () => writeFileSync(join(f.project, "shared"), "shared")]) {
     mutate(); assert.throws(() => f.action("commit"), /fresh review/);
-    f.run("check", { checkName: "unit" }); f.run("review"); f.run("commit");
+    f.run("check", { checkName: "unit" }); f.run("review"); f.run("final"); f.run("commit");
   }
 });
 test("FCG interruption prevents all action boundaries until explicit reconciliation", (t) => {
@@ -121,7 +124,8 @@ test("FCG rejects linked filesystem metadata and escaped approved paths", (t) =>
   }
 });
 test("FCG a scoped correction cannot claim unverified unchanged final coverage", (t) => {
-  const f = findingPack(t, true, true, { consumers: ["untouched.txt"] });
+  const f = findingPack(t, true, true, { consumers: ["untouched.txt"],
+    risk: { level: "standard", reason: "Final coverage includes an unchanged consumer", paths: ["a.txt", "untouched.txt"], verification: ["Scoped correction coverage check"] } });
   f.apply({ type: "triage", decisions: [{ findingId: "f1", outcome: "FIX", reason: "Typo" }] }, f.actors.planner);
   f.run("checkpoint"); const fix = f.action("fix", { batch: ["f1"], route: "minimal", change: "minimal" });
   f.apply({ type: "start", executionId: fix }); writeFileSync(join(f.project, "a.txt"), "typo fixed");

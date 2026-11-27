@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import nodeTest, { type TestContext } from "node:test";
 import { isMain } from "../scripts/is-main.mjs";
 import assert from "node:assert/strict";
@@ -18,7 +19,6 @@ const test = checkedTest;
 // service: every approval, result and gate comes through its real setter.
 export function fixture(t: { after: (fn: () => void) => void }, overrides: Partial<Plan> = {}) {
   const root = mkdtempSync(join(tmpdir(), "cc-task3-"));
-  const project = join(root, "project"); mkdirSync(project); writeFileSync(join(project, "a.txt"), "one");
   const remove = (dir: string) => {
     assert.equal(lstatSync(dir).isSymbolicLink(), false);
     for (const name of readdirSync(dir)) {
@@ -28,9 +28,10 @@ export function fixture(t: { after: (fn: () => void) => void }, overrides: Parti
     assert.deepEqual(readdirSync(dir), []); rmdirSync(dir);
   };
   t.after(() => remove(root));
+  const project = join(root, "project"); mkdirSync(project); writeFileSync(join(project, "a.txt"), "one");
   const plan: Plan = { id: "plan1", scope: "Implement task", criteria: ["Works"], blocks: [{ id: "b1", scope: "Task", paths: ["a.txt"] }],
     risk: { level: "small", reason: "Contained", paths: ["a.txt"], verification: ["Focused check"] }, visibleWork: false, large: false, integration: false, design: false,
-    paths: ["a.txt"], consumers: [], sharedInputs: [], checks: ["unit"], shipping: ["commit", "push"], reviewReason: "Independent review", ...overrides };
+    paths: ["a.txt"], consumers: [], sharedInputs: [], checks: ["unit"], shipping: ["commit", "push"], flagReasons: { visibleWork: "Whether the work is visible", large: "Contained scope", integration: "Declared reach", design: "Whether design is needed" }, reviewReason: "Independent review", ...overrides };
   const seats = Object.fromEntries(FIXED_CREW.map((s) => [s.slot, { ...s.preferred }]));
   const store = createTaskStore(root, () => project);
   const actors = { planner: store.actor("planner", "planner-session"), owner: store.actor("owner", "owner-session"), leader: store.actor("leader", "leader-session") };

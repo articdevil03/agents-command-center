@@ -6,18 +6,8 @@ export const review3Mutations = [
     "if (executionId && journal.executions.some((entry) => entry.id === executionId))",
     "if (false)"
   ],
-  [
-    "p26r8-prestart-reconcile",
-    "server/main/fixed-task-tools.ts",
-    "const refusedStart = !!task",
-    "const refusedStart = false && !!task"
-  ],
-  [
-    "p26r8-prestart-provenance",
-    "server/main/fixed-task-tools.ts",
-    "&& execution.status === \"failed\" && execution.processEnded",
-    "&& execution.processEnded"
-  ],
+  ["p26r8-prestart-reconcile","server/main/task-execution-recovery.ts","const refusedStart = !!task","const refusedStart = false && !!task"],
+  ["p26r8-prestart-provenance","server/main/task-execution-recovery.ts","&& execution.status === \"failed\" && execution.processEnded","&& execution.processEnded"],
   [
     "p26r8-planner-consume-retry",
     "server/main/fixed-task-tools.ts",
@@ -66,18 +56,8 @@ export const review3Mutations = [
     "if (!gitConfirmed || !workersConfirmed || !installerConfirmed || !loginConfirmed) { process.exit(1); return; }",
     "if (!gitConfirmed || !workersConfirmed || !installerConfirmed || !loginConfirmed) { process.exit(0); return; }"
   ],
-  [
-    "p26r8-unused-planner-future",
-    "server/main/fixed-task-tools.ts",
-    "execution.planVersion >= 1 && execution.planVersion <= task.planVersion",
-    "execution.planVersion >= 1"
-  ],
-  [
-    "p26r8-never-settled-retry",
-    "server/main/fixed-task-tools.ts",
-    "const settled = cancelledTaskOnly(run);",
-    "const settled = false;"
-  ],
+  ["p26r8-unused-planner-future","server/main/task-execution-recovery.ts","execution.planVersion >= 1 && execution.planVersion <= task.planVersion","execution.planVersion >= 1"],
+  ["p26r8-never-settled-retry","server/main/task-execution-recovery.ts","const settled = cancelledTaskOnly(run);","const settled = false;"],
   [
     "p26r8-never-cold-launch-facts",
     "server/fixed-crew/task-store.ts",

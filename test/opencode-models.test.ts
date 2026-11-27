@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,7 +14,8 @@ test("all 44 captured blocks match independently parsed metadata and exact varia
   const expected = blocks.map((block) => {
     const newline = block.indexOf("\n"), value = block.slice(0, newline).trim();
     const body = JSON.parse(block.slice(newline + 1));
-    return { value, providerID: body.providerID, modelID: body.id, displayName: body.name, variants: Object.keys(body.variants) };
+    return { value, providerID: body.providerID, modelID: body.id, displayName: body.name, variants: Object.keys(body.variants), capabilities: { toolcall: body.capabilities.toolcall,
+      input: { text: body.capabilities.input.text }, output: { text: body.capabilities.output.text } } };
   });
   assert.equal(expected.length, 44);
   assert.equal(expected.filter((item) => item.providerID === "opencode").length, 12);

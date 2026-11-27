@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, lstatSync, unlinkSync, rmdirSync } from "node:fs";
@@ -15,17 +16,6 @@ import { assertTaskGate, selectedRole } from "../server/fixed-crew/task-gates.ts
 // All imports with data-root side effects and every fixture live below our own nested root.
 const root = mkdtempSync(join(tmpdir(), "cc-p5-plans-"));
 const previous = { TEMP: process.env.TEMP, TMP: process.env.TMP, CC_DATA_DIR: process.env.CC_DATA_DIR, CC_TEST_FORCE_PACKAGED: process.env.CC_TEST_FORCE_PACKAGED };
-process.env.TEMP = root; process.env.TMP = root;
-process.env.CC_DATA_DIR = join(root, "imports"); process.env.CC_TEST_FORCE_PACKAGED = "1";
-mkdirSync(process.env.CC_DATA_DIR);
-const state = await import("../server/main/state.ts");
-const { defaultWorkspaces } = await import("../server/config.ts");
-const { fixedLeaderSpecs } = await import("../server/main/fixed-task-tools.ts");
-const { runLeaderTool, leaderToolJsonSchema } = await import("../server/leader-tools.ts");
-const { SettingsService } = await import("../server/settings.ts");
-const { ChatStore } = await import("../server/chat-store.ts");
-const { RequestsStore } = await import("../server/requests.ts");
-const { readLaunchSafety } = await import("../server/config-prefs.ts");
 after(() => {
   for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   const remove = (folder: string) => {
@@ -39,6 +29,18 @@ after(() => {
   };
   remove(root);
 });
+process.env.TEMP = root; process.env.TMP = root;
+process.env.CC_DATA_DIR = join(root, "imports"); process.env.CC_TEST_FORCE_PACKAGED = "1";
+mkdirSync(process.env.CC_DATA_DIR);
+
+const state = await import("../server/main/state.ts");
+const { defaultWorkspaces } = await import("../server/config.ts");
+const { fixedLeaderSpecs } = await import("../server/main/fixed-task-tools.ts");
+const { runLeaderTool, leaderToolJsonSchema } = await import("../server/leader-tools.ts");
+const { SettingsService } = await import("../server/settings.ts");
+const { ChatStore } = await import("../server/chat-store.ts");
+const { RequestsStore } = await import("../server/requests.ts");
+const { readLaunchSafety } = await import("../server/config-prefs.ts");
 const refusal = "Publishing is not supported here; ship with commit and push only.";
 type Fixture = ReturnType<typeof fixture>;
 function tools(f: Fixture, store = f.store) {
@@ -63,15 +65,16 @@ async function offerPlan(f: Fixture, plan: Plan, store = f.store) {
     planVersion: task?.planVersion ?? 0, role: "planner", selectedSlot: "planner", selectionReason: "Assigned Planner", assignment: f.seats.planner,
     kind: "planning", status: "done", processEnded: true, consumed: false, logPath }] });
   state.runRecords.set(runId, { tabId: "tab1", seatKey: "tab1.planner", status: "done", logPath } as any);
+  state.fixedRunBindings.set(runId, { root: f.root, tabId: "tab1", instance: state.leaderInstances.get("tab1")!, policyRevision: task?.policySnapshot?.revision ?? 1 });
   try {
     return await runLeaderTool(specs, "accept_planner_report", { expected: task ? { taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision } : null, runId });
-  } finally { state.runRecords.delete(runId); }
+  } finally { state.runRecords.delete(runId); state.fixedRunBindings.delete(runId); }
 }
 
 test("P5 new publish plans are refused through the real Planner acceptance tool", async (t) => {
   const f = fixture(t, { shipping: [] }), empty = createTaskStore(join(f.root, "empty"), () => f.project);
   // Keep journal and task roots identical, as the real app does.
-  const oldRoot = f.root; f.root = join(oldRoot, "empty"); mkdirSync(f.root);
+  const oldRoot = f.root; f.root = join(oldRoot, "empty"); mkdirSync(f.root, { recursive: true });
   const result = await offerPlan(f, { ...f.plan, shipping: ["publish"] }, empty);
   assert.equal(result.isError, true, result.text); assert.ok(result.text.includes(refusal), result.text);
   assert.equal(empty.get("tab1"), null);
@@ -87,6 +90,7 @@ test("P5 new and revised plan admission reject publish without changing the save
 });
 
 function saveLegacy(f: Fixture, task: Task) {
+  delete task.rulesSnapshot; // Historical records predate Work rules too.
   task.plan.shipping = ["publish"]; task.planDigest = digest({ plan: task.plan, seats: task.seats });
   if (task.ownerScopeApproval) task.ownerScopeApproval.digest = task.planDigest;
   for (const run of task.executions) delete run.executionCapability;
@@ -172,7 +176,7 @@ test("P5 tool schema and docs offer commit and push only and describe honest che
   assert.ok(schema.properties.kind.enum.includes("push")); assert.ok(schema.properties.kind.enum.includes("commit"));
   assert.equal(schema.properties.kind.enum.includes("publish"), false);
   assert.equal(Object.hasOwn(schema.properties, "executionCapability"), false);
-  for (const file of ["PROTOCOL.md", "README.md"]) {
+  for (const file of ["docs/protocol/fixed-crew-tools.md", "README.md"]) {
     const doc = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.ok(doc.includes(refusal), `${file} must explain unsupported publishing`);
     assert.match(doc, /re-plan/i); assert.match(doc, /command-running worker can write files/i);

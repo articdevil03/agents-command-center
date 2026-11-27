@@ -46,7 +46,8 @@ test("buildCommand accepts a folder and brief path holding ( ) & % ^ and keeps t
     const command = runner.buildCommand(run, brief);
     assert.doesNotMatch(command, /App|R&D|caret/, `${cli}: the paths travel in the environment, not the command`);
     const env = runner.commandEnv(run, brief);
-    assert.equal(env.CC_BRIEF_PATH, brief);
+    assert.equal(env.CC_BRIEF_PATH, cli === "claude" ? undefined : brief);
+    if (cli === "claude") assert.doesNotMatch(command, /CC_BRIEF_PATH|example|Shared|%x%|\^/, "Claude receives its brief through stdin");
     if (cli === "opencode") assert.equal(env.CC_RUN_DIR, folder);
   }
 });
@@ -179,6 +180,8 @@ test("the real runner call site renders Claude stream JSON and reports model-sco
   const usageEvents: Array<{ runId: string; delta: usage.UsageDelta }> = [];
   const run = makeRun({ cli: "claude", model: "claude-opus-5-5[1m]", effort: "high", canWrite: true });
   runner.runSeat(run, "review", { ...capture.callbacks, onUsage: (startedRun, delta) => usageEvents.push({ runId: startedRun.runId, delta }) }, spawnReturning(proc));
+  assert.equal(proc.stdin.text, "review");
+  assert.equal(proc.stdin.writableEnded, true, "the prompt is followed by EOF");
   const assistant = { type: "assistant", message: { model: run.model, content: [{ type: "text", text: "visible answer" }] } };
   const result = { type: "result", total_cost_usd: 0.02, usage: { input_tokens: 7, output_tokens: 3 }, modelUsage: { [run.model]: { contextWindow: 1_000_000 } } };
   proc.stdout.emit("data", Buffer.from(`${JSON.stringify(assistant)}\n${JSON.stringify(result)}\n`));

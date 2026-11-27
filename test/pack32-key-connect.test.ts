@@ -1,9 +1,9 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { scratchDir, setEnv } from "./temp-root.ts";
 import { MemoryCredentialStore } from "../server/settings/cli-key-store.ts";
 import { CLI_KEY_PROFILES } from "../server/settings/cli-key-profiles.ts";

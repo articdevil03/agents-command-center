@@ -1,3 +1,5 @@
+import { DATA_FOLDERS } from "../data-layout.ts";
+import { validateRulesSnapshot, type RulesSnapshot } from "../work-rules/schema.ts";
 import { join } from "node:path";
 import { publishConfigFile } from "../config-files.ts";
 import { refuseLinks } from "./task-revision.ts";
@@ -9,6 +11,7 @@ import { optionalArchiveBytes, readExecutionArchive } from "./task-archive-files
 
 export type FixedExecution = {
   id: string; tabId: string; taskId: string | null; planVersion: number;
+  rulesSnapshot?: RulesSnapshot;
   role: FixedSlot; selectedSlot: FixedSlot; selectionReason: string; assignment: Assignment;
   kind: ActionKind | "planning" | "triage"; status: "reserved" | "running" | "done" | "failed" | "interrupted";
   processEnded: boolean; consumed: boolean; logPath: string | null;
@@ -19,7 +22,11 @@ export function assertJournalCapacity(count: number): void {
   if (!journalHasCapacity(count)) throw new Error("Fixed execution journal capacity (2,000) reached; no safe settled entries can be reclaimed.");
 }
 const journals = new Map<string, Journal>();
-const fileFor = (root: string, tabId: string) => { id(tabId); const file = join(root, "executions", `${tabId}.json`); refuseLinks(file, root); return file; };
+// Rendering reads already-admitted runtime facts without touching a data root that may be retiring.
+export function cachedJournalSnapshot(root: string, tabId: string): Journal {
+  return structuredClone(journals.get(join(root, DATA_FOLDERS.executions, `${tabId}.json`)) ?? { version: 1, activeExecutionId: null, executions: [] });
+}
+const fileFor = (root: string, tabId: string) => { id(tabId); const file = join(root, DATA_FOLDERS.executions, `${tabId}.json`); refuseLinks(file, root); return file; };
 export function invalidateJournal(root: string, tabId: string): void { journals.delete(fileFor(root, tabId)); }
 export function readJournalSnapshot(root: string, tabId: string): Journal {
   const file = fileFor(root, tabId);
@@ -30,7 +37,8 @@ export function readJournalSnapshot(root: string, tabId: string): Journal {
   assertJournalCapacity(journal.executions.length);
   if (journal.activeExecutionId !== null) id(journal.activeExecutionId);
   for (const execution of journal.executions) {
-    object(execution, ["id", "tabId", "taskId", "planVersion", "role", "selectedSlot", "selectionReason", "assignment", "kind", "status", "processEnded", "consumed", "logPath"]);
+    object(execution, ["id", "tabId", "taskId", "planVersion", "role", "selectedSlot", "selectionReason", "assignment", "kind", "status", "processEnded", "consumed", "logPath", ...(Object.hasOwn(execution, "rulesSnapshot") ? ["rulesSnapshot"] : [])]);
+    if (Object.hasOwn(execution, "rulesSnapshot")) validateRulesSnapshot(execution.rulesSnapshot);
     id(execution.id); if (execution.tabId !== tabId) throw new Error("Execution belongs to another tab.");
     if (execution.taskId !== null) id(execution.taskId);
     if (!Number.isSafeInteger(execution.planVersion) || execution.planVersion < (execution.taskId === null ? 0 : 1)) throw new Error("Invalid journal execution version.");

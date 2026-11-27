@@ -1,21 +1,20 @@
+import { validatePassAudit, type PassAudit } from "./task-pass-audit.ts";
+import { validateRulesSnapshot, type RulesSnapshot } from "../work-rules/schema.ts";
+import { validatePolicy, validateSkips, type GatePolicy, type GateSkip } from "../workflow-gates/policy.ts";
+import { object, text, id, path, array, unique, enumeration, integer, hash, bool } from "./task-values.ts";
+import { validatePlan, type Plan } from "./plan-schema.ts";
+export { object, text, id, path, array, unique, enumeration, integer, hash, bool } from "./task-values.ts";
+export { validatePlan, type Plan } from "./plan-schema.ts";
 import { validateAssignment } from "./assignment.ts";
 import { FIXED_CREW, type Assignment, type FixedSlot } from "./roster.ts";
+import { validatePolicyHistory, type PolicyChange, type PolicyPublication } from "./task-policy-events.ts";
 
 export const STAGES = ["discussion", "planned", "rough", "inspected", "polish", "checks", "review", "fix", "final", "shipping", "complete", "interrupted"] as const;
 export const ACTIONS = ["assist", "rough", "build", "polish", "check", "visualCheck", "inspect", "review", "checkpoint", "fix", "final", "commit", "push", "publish"] as const;
 export type Stage = typeof STAGES[number];
 export type ActionKind = typeof ACTIONS[number];
 export type Revision = { digest: string; files: Record<string, string> };
-export type Plan = {
-  id: string; scope: string; criteria: string[];
-  blocks: { id: string; scope: string; paths: string[] }[];
-  risk: { level: "small" | "standard" | "high" | "unknown"; reason: string; paths: string[]; verification: string[] };
-  visibleWork: boolean; large: boolean; integration: boolean; design: boolean;
-  paths: string[]; consumers: string[]; sharedInputs: string[]; checks: string[];
-  shipping: ("commit" | "push" | "publish")[];
-  reviewReason: string;
-};
-export type Approval = { planVersion: number; digest: string; revision: string | null };
+export type Approval = { planVersion: number; digest: string; revision: string | null; policyRevision?: number };
 export type Execution = {
   id: string; taskId: string; planVersion: number; role: FixedSlot; sessionId: string;
   kind: ActionKind; status: "reserved" | "running" | "success" | "failed" | "interrupted";
@@ -24,6 +23,8 @@ export type Execution = {
   change: "none" | "minimal" | "logic"; batch: string[];
   // Absent on older records and ordinary read-only workers. Commands can write files.
   executionCapability?: "run-commands";
+  policyRevision?: number;
+  assignment?: Assignment;
 };
 export type Evidence = { executionId: string; revision: string; evidence: string[] };
 export type Review = Evidence & { final: boolean; findings: string[]; resolved: string[]; baseFinal: string | null; unchanged: string[] };
@@ -31,6 +32,15 @@ export type Check = Evidence & { name: string };
 export type Finding = { id: string; executionId: string; text: string; real: boolean; minimal: boolean };
 export type Decision = { outcome: "FIX" | "PASS"; reason: string };
 export type Task = {
+  source?: "planner" | "leader-supplied";
+  firstScope?: string; // Scope text of plan version 1, saved once at creation (see first-scope.ts).
+  ownerRequest?: string; // Legacy name of firstScope (round 7 build); read, never written.
+  scopeWasApproved?: boolean;
+  planDiscarded?: boolean; // Set once by the owner's "Discard this plan" on a never-approved plan, just before it is archived.
+  rulesSnapshot?: RulesSnapshot;
+  passAudit?: PassAudit;
+  policySnapshot?: GatePolicy; gateSkips?: GateSkip[]; finishedWithGatesOff?: boolean;
+  policyHistory?: PolicyChange[]; policyMismatch?: { expectedRevision: number; actualRevision: number }; policyPublication?: PolicyPublication;
   schemaVersion: 1; id: string; tabId: string; plan: Plan; planVersion: number; planDigest: string; recordRevision: number;
   stage: Stage; reviewPolicy: { finalRequired: boolean; reason: string };
   coordinatorSessions: string[];
@@ -40,62 +50,24 @@ export type Task = {
   findings: Finding[]; triage: Record<string, Decision>; requests: { id: string; digest: string; result: { recordRevision: number; executionId: string | null } }[];
 };
 
-export function object(value: unknown, keys: readonly string[]): asserts value is Record<string, any> {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== keys.length
-    || keys.some((key) => !Object.hasOwn(value, key))) throw new Error("Invalid task object keys");
-}
-export function text(value: unknown): asserts value is string {
-  if (typeof value !== "string" || !value.trim() || value.length > 8192 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) throw new Error("Invalid task text");
-}
-export function id(value: unknown): asserts value is string {
-  if (typeof value !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value)
-    || Object.hasOwn(Object.prototype, value)
-    || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(value)) throw new Error("Invalid task identity");
-}
-export function path(value: unknown): asserts value is string {
-  if (typeof value !== "string" || value.length > 512 || !value || value.split("/").some((part) => !part || part === "." || part === ".." || /[. ]$/.test(part)
-    || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part)) || /[\\:\x00-\x1f<>"|?*]/.test(value)) throw new Error("Unsafe task path");
-}
-export function array(value: unknown, validate: (item: any) => void, maximum = 500): asserts value is any[] {
-  if (!Array.isArray(value) || value.length > maximum) throw new Error("Invalid task list");
-  for (const item of value) validate(item);
-}
-export function unique(value: unknown, validate: (item: any) => void): asserts value is string[] {
-  array(value, validate);
-  if (new Set(value).size !== value.length) throw new Error("Duplicate task reference");
-}
-export function enumeration(value: unknown, allowed: readonly unknown[]): void {
-  if (!allowed.includes(value)) throw new Error("Invalid task enum");
-}
-export function integer(value: unknown): void {
-  if (!Number.isSafeInteger(value) || (value as number) < 1) throw new Error("Invalid task version");
-}
-export function hash(value: unknown): void {
-  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) throw new Error("Invalid task digest");
-}
-function bool(value: unknown): void { enumeration(value, [true, false]); }
-export function validatePlan(raw: unknown): Plan {
-  object(raw, ["id", "scope", "criteria", "blocks", "risk", "visibleWork", "large", "integration", "design", "paths", "consumers", "sharedInputs", "checks", "shipping", "reviewReason"]);
-  id(raw.id); text(raw.scope); unique(raw.criteria, text); text(raw.reviewReason);
-  array(raw.blocks, (block) => { object(block, ["id", "scope", "paths"]); id(block.id); text(block.scope); unique(block.paths, path); });
-  if (!raw.criteria.length || !raw.blocks.length || new Set(raw.blocks.map((b: any) => b.id)).size !== raw.blocks.length) throw new Error("Task needs criteria and unique blocks");
-  object(raw.risk, ["level", "reason", "paths", "verification"]);
-  enumeration(raw.risk.level, ["small", "standard", "high", "unknown"]); text(raw.risk.reason);
-  unique(raw.risk.paths, path); unique(raw.risk.verification, text);
-  for (const key of ["visibleWork", "large", "integration", "design"]) bool(raw[key]);
-  for (const key of ["paths", "consumers", "sharedInputs"]) unique(raw[key], path);
-  unique(raw.checks, id); unique(raw.shipping, (v) => enumeration(v, ["commit", "push", "publish"]));
-  if (!raw.paths.length || !raw.checks.length) throw new Error("Task needs paths and required checks");
-  const paths = [...raw.paths, ...raw.consumers, ...raw.sharedInputs];
-  for (const p of [...raw.risk.paths, ...raw.blocks.flatMap((b: any) => b.paths)]) if (!paths.includes(p)) throw new Error("Unapproved task path reference");
-  return structuredClone(raw) as Plan;
-}
 function evidence(raw: unknown, extra: string[] = []): void {
   object(raw, ["executionId", "revision", "evidence", ...extra]); id(raw.executionId); hash(raw.revision); unique(raw.evidence, path);
   if (!raw.evidence.length) throw new Error("Evidence references required");
 }
 export function validateTask(raw: unknown): Task {
-  object(raw, ["schemaVersion", "id", "tabId", "plan", "planVersion", "planDigest", "recordRevision", "stage", "reviewPolicy", "coordinatorSessions", "seats", "ownerScopeApproval", "ownerRoughApproval", "roughRevision", "revision", "revisions", "executions", "checks", "reviews", "checkpoints", "findings", "triage", "requests"]);
+  object(raw, ["schemaVersion", "id", "tabId", "plan", "planVersion", "planDigest", "recordRevision", "stage", "reviewPolicy", "coordinatorSessions", "seats", "ownerScopeApproval", "ownerRoughApproval", "roughRevision", "revision", "revisions", "executions", "checks", "reviews", "checkpoints", "findings", "triage", "requests", ...["firstScope", "ownerRequest", "scopeWasApproved", "planDiscarded", "passAudit", "rulesSnapshot", "source", "policySnapshot", "gateSkips", "finishedWithGatesOff", "policyHistory", "policyMismatch", "policyPublication"].filter((key) => Object.hasOwn(raw as object, key))]);
+  for (const key of ["firstScope", "ownerRequest"]) {
+    if (Object.hasOwn(raw, key) && (typeof raw[key] !== "string" || !raw[key].trim() || raw[key].length > 200_000)) throw new Error("Invalid first plan scope");
+  }
+  if (Object.hasOwn(raw, "scopeWasApproved")) bool(raw.scopeWasApproved);
+  if (Object.hasOwn(raw, "planDiscarded") && (raw.planDiscarded !== true || raw.ownerScopeApproval !== null || raw.scopeWasApproved === true)) throw new Error("Invalid discarded plan flag");
+  if (Object.hasOwn(raw, "source")) enumeration(raw.source, ["planner", "leader-supplied"]);
+  if (Object.hasOwn(raw, "rulesSnapshot")) validateRulesSnapshot(raw.rulesSnapshot);
+  if (Object.hasOwn(raw, "passAudit")) validatePassAudit(raw.passAudit);
+  validatePolicyHistory(raw as Task);
+  if (Object.hasOwn(raw, "policySnapshot")) validatePolicy(raw.policySnapshot);
+  if (Object.hasOwn(raw, "gateSkips")) validateSkips(raw.gateSkips, raw as Task, raw.policySnapshot);
+  if (Object.hasOwn(raw, "finishedWithGatesOff") && raw.finishedWithGatesOff !== (raw.stage === "complete" && !!raw.gateSkips?.length)) throw new Error("Invalid finished-with-gates-off flag");
   enumeration(raw.schemaVersion, [1]); id(raw.id); id(raw.tabId); validatePlan(raw.plan);
   integer(raw.planVersion); integer(raw.recordRevision); hash(raw.planDigest); enumeration(raw.stage, STAGES);
   unique(raw.coordinatorSessions, id);
@@ -108,7 +80,8 @@ export function validateTask(raw: unknown): Task {
     validateAssignment(seat);
   }
   for (const approval of [raw.ownerScopeApproval, raw.ownerRoughApproval]) if (approval !== null) {
-    object(approval, ["planVersion", "digest", "revision"]); integer(approval.planVersion); hash(approval.digest);
+    object(approval, ["planVersion", "digest", "revision", ...(Object.hasOwn(approval, "policyRevision") ? ["policyRevision"] : [])]); integer(approval.planVersion); hash(approval.digest);
+    if (Object.hasOwn(approval, "policyRevision")) integer(approval.policyRevision);
     if (approval.revision !== null) hash(approval.revision);
     if (approval.planVersion !== raw.planVersion || approval.digest !== raw.planDigest) throw new Error("Stale saved approval");
   }
@@ -127,8 +100,11 @@ export function validateTask(raw: unknown): Task {
   const revisions = new Set(raw.revisions.map((r: Revision) => r.digest));
   if (revisions.size !== raw.revisions.length || !revisions.has(raw.revision.digest)) throw new Error("Invalid revision references");
   array(raw.executions, (e) => {
-    object(e, ["id", "taskId", "planVersion", "role", "sessionId", "kind", "status", "revision", "resultRevision", "processEnd", "verified", "evidence", "findings", "route", "change", "batch", ...(Object.hasOwn(e, "executionCapability") ? ["executionCapability"] : [])]);
-    id(e.id); id(e.sessionId); integer(e.planVersion); enumeration(e.role, Object.keys(raw.seats));
+    object(e, ["id", "taskId", "planVersion", "role", "sessionId", "kind", "status", "revision", "resultRevision", "processEnd", "verified", "evidence", "findings", "route", "change", "batch", ...["executionCapability", "policyRevision", "assignment"].filter((key) => Object.hasOwn(e, key))]);
+    if (Object.hasOwn(e, "policyRevision")) integer(e.policyRevision);
+    id(e.id); id(e.sessionId); integer(e.planVersion); enumeration(e.role, FIXED_CREW.map((s) => s.slot));
+    if (e.assignment !== undefined) validateAssignment(e.assignment);
+    if (!raw.seats[e.role] && !e.assignment) throw new Error("Missing execution assignment");
     if (e.taskId !== raw.id || e.planVersion > raw.planVersion) throw new Error("Wrong execution identity");
     enumeration(e.kind, ACTIONS); enumeration(e.status, ["reserved", "running", "success", "failed", "interrupted"]);
     if (Object.hasOwn(e, "executionCapability")) {

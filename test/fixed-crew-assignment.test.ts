@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Assignment } from "../server/fixed-crew/roster.ts";
@@ -110,7 +111,7 @@ test("FC assignment setter fills through the public function and returns detache
 test("FC unavailable preferred model or effort falls back deterministically or stays null", () => {
   const clis = [claude({ models: ["claude-z", "claude-a"], efforts: ["low"] }), codex({ models: [], efforts: [] })];
   const first = fill({}, { clis });
-  assert.deepEqual(first.leader.assignment, assignment("claude", "claude-a", "low"));
+  assert.equal(first.leader.assignment, null, "an unknown Claude tier is not a suitable recommendation");
   assert.deepEqual(fill({}, { clis: [...clis].reverse() }), first);
   for (const cli of [claude({ models: [] }), codex({ efforts: [] }), opencode()]) {
     const result = fill({}, { clis: [cli] });

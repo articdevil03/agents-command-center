@@ -133,7 +133,10 @@ for (const change of ["current actor", "saved Plan", "live Plan", "assignment"])
     } else if (change === "saved Plan") f.server.settingsService.state.permissionModes["alpha-dev"] = "plan";
     else if (change === "live Plan") await f.observe("plan");
     const result = await waiting.then(() => "launched", (error: Error) => error.message);
-    assert.equal(result, change === "current actor" ? "The leader instance is no longer current." : "The assignment or permission changed while approving.");
+    const expected = change === "current actor" ? "The leader instance is no longer current."
+      : change === "assignment" ? "The assignment or permission changed while approving."
+      : "The assignment or permission changed while approving. Plan only is on, so nothing was started. Switch the tab out of Plan only, then ask again.";
+    assert.equal(result, expected);
     assert.equal(f.pending().length, 0);
     f.idle();
   } finally { await f.close(); }

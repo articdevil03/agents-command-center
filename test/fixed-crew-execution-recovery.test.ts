@@ -1,9 +1,21 @@
+import "./pack-b-isolation.ts";
+import { GATE_CATALOG } from "../server/workflow-gates/catalog.ts";
+import { createGateStore } from "../server/workflow-gates/store.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchDir } from "./temp-root.ts";
-import { fixedServer, modules, assignment, fixedTab } from "./fixed-crew-execution-helpers.ts";
+import { fixedServer as startFixedServer, modules, assignment, fixedTab } from "./fixed-crew-execution-helpers.ts";
+
+// This fixture exercises Codex workflow behavior, which now requires an explicit Crew-only OFF choice.
+function fixedServer(options: Parameters<typeof startFixedServer>[0] = {}) {
+  return startFixedServer({ ...options, extra(paths) {
+    createGateStore(paths.data).setGlobalDefault("crew-only", false, { confirmed: true,
+      consequence: GATE_CATALOG.find(({ id }) => id === "crew-only")!.offConsequence });
+    options.extra?.(paths);
+  } });
+}
 
 test("FCXR unknown descendant evidence retains the execution slot and cannot accept a successful report", () => {
   const root = scratchDir(), tab = fixedTab(root);

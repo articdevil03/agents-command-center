@@ -1,10 +1,10 @@
+import { tmpdir } from "node:os";
 import { waitForServerStart } from "./server-start.ts";
 // Pack 14 server tests, shared setup: a real server with an OpenCode, Codex or Claude leader on the far-boundary fakes, a websocket client, and the scripts each leader CLI is made to play.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
@@ -12,6 +12,7 @@ import { FIXED_CREW } from "../server/fixed-crew/roster.ts";
 import { fixedProject, fixedTab, fixedWorkspaces } from "./fixed-server-fixture.ts";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { attachCrashCatcher } from "./crash-catcher.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 
 const LEADER_SEAT = FIXED_CREW.find((seat) => seat.slot === "leader")!;
 export const CLIS = ["claude", "codex", "opencode"] as const;
@@ -32,39 +33,45 @@ export const ALLOWED = /^(Thinking|Running a command|Reading a file|Searching fi
 export type Server = { port: number; key: string; temp: string; data: string; work: string; child: ChildProcess; log: () => string; stop: () => Promise<void> };
 export async function boot(env: Record<string, string> = {}): Promise<Server> {
   const temp = mkdtempSync(join(tmpdir(), "cc-pack14-"));
-  const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work");
-  for (const dir of [home, work, join(temp, "work2"), join(data, "config"), join(data, "chats"), join(data, "scratch")]) mkdirSync(dir, { recursive: true });
-  const tabs = CLIS.flatMap((cli) => Array.from({ length: TAB_COUNT }, (_, index) => fixedTab(tabOf(cli, index + 1), work, { leader: LEADERS[cli] as any }, tabOf(cli, index + 1))));
-  writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p14", work, tabs), name: "P14" }])));
-  const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
-  const key = randomBytes(32).toString("hex");
-  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const full: Record<string, string | undefined> = {
-    ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
-    CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
-    CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
-    FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, CLAUDE_CLI_PATH: process.execPath, ...env,
-  };
-  const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: full as NodeJS.ProcessEnv });
-  attachCrashCatcher(child.pid, "pack14-server");
-  let log = "";
-  child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
-  // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
-  const port = await waitForServerStart(child, () => log);
-  return {
-    port, key, temp, data, work, child, log: () => log,
-    stop: async () => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) {
-          const exited = new Promise((ok) => child.once("exit", ok));
-          child.once("error", () => {});
-          try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
-          await Promise.race([exited, sleep(8000)]);
-          if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
-        }
-      } finally { removeWithRetry(temp, 40, 500); }
-    },
-  };
+  try {
+    const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work");
+    for (const dir of [home, work, join(temp, "work2"), join(data, "config"), join(data, "chats"), join(data, "scratch")]) mkdirSync(dir, { recursive: true });
+    const tabs = CLIS.flatMap((cli) => Array.from({ length: TAB_COUNT }, (_, index) => fixedTab(tabOf(cli, index + 1), work, { leader: LEADERS[cli] as any }, tabOf(cli, index + 1))));
+    disableFixtureCrewOnly(data, tabs.map(({ id }) => id));
+    writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p14", work, tabs), name: "P14" }])));
+    const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
+    const key = randomBytes(32).toString("hex");
+    const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    const full: Record<string, string | undefined> = {
+      ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
+      CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
+      CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
+      FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, CLAUDE_CLI_PATH: process.execPath, ...env,
+    };
+    const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: full as NodeJS.ProcessEnv });
+    attachCrashCatcher(child.pid, "pack14-server");
+    let log = "";
+    child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+    // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
+    const port = await waitForServerStart(child, () => log);
+    return {
+      port, key, temp, data, work, child, log: () => log,
+      stop: async () => {
+        try {
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = new Promise((ok) => child.once("exit", ok));
+            child.once("error", () => {});
+            try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
+            await Promise.race([exited, sleep(8000)]);
+            if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
+          }
+        } finally { removeWithRetry(temp, 40, 500); }
+      },
+    };
+  } catch (error) {
+    removeWithRetry(temp);
+    throw error;
+  }
 }
 
 export async function client(server: Server) {
@@ -94,7 +101,7 @@ export async function client(server: Server) {
     await wait(() => messages.find((m) => m.type === "chatMessage" && m.requestId === requestId), `chat ${requestId} taken`);
     return requestId;
   };
-  const finished = async (tabId: string, count: number, label: string, ms = 15_000) => { await wait(() => done(tabId) >= count, label, ms); await sleep(150); };
+  const finished = async (tabId: string, count: number, label: string, ms = 15_000) => { await wait(() => done(tabId) >= count, label, ms); await wait(() => !tabState(tabId).derived.leaderTurnActive, `${label}: idle state`, ms); };
   return { messages, state, tabState, wait, send, start, done, failed, answers, streamed, labels, finished, close: () => socket.terminate() };
 }
 export type Client = Awaited<ReturnType<typeof client>>;

@@ -1,3 +1,4 @@
+import "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { LoginOutput } from "../server/settings/cli-login-output.ts";
@@ -176,7 +177,7 @@ test("server shutdown closes login admission synchronously, waits for login drai
     const exits: number[] = [], noop = () => {};
     const shutdown = runInNewContext(`(() => { ${stripTypeScriptTypes(source.slice(first, last))}; return shutdown; })()`, {
       settingsService: { cliKeys: { close: () => {} }, models: { close: noop, drain: async () => {} }, installer: { close: noop, drain: async () => true }, login: { close: () => { closed++; }, drain: () => { drains++; return loginDrain; } } },
-      fixedGitOperations: { close: noop, drain: async () => true }, closeWorkerAdmission: noop,
+      fixedGitOperations: { close: noop, drain: async () => true }, clearPlannerReportTimers: noop, closeWorkerAdmission: noop,
       console: { log: noop, error: noop }, folderActivity: { endAllOwn: noop, closeWatchers: noop }, leadersAndWaitingTurns: () => [],
       stopLeaderSession: noop, stopAllRunning: noop, drainWorkers: async () => true,
       process: { connected, exit: (code: number) => exits.push(code) }, clients: [], wss: { close: noop },

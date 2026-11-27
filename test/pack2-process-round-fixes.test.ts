@@ -191,7 +191,7 @@ test("round 1 fix 12: Stop gives the leader the end of the answer it was holding
   let deltas = "";
   let fake: ChildProcess | null = null;
   const cb = { onDelta: (text: string) => { deltas += text; }, onDone() {}, onUsage() {}, onError() {}, onStop() {} };
-  const handle = createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, folder, cb, {
+  const handle = createOpencodeLeader({ model: "fakeprov/fake-model", effort: "max" }, folder, cb, { crewOnly: () => false, 
     bridge: { url: `http://127.0.0.1:${(bridge.address() as { port: number }).port}/mcp`, token: "bridge-token-0123456789abcdef0123456789abcdef" }, mode: "bypass", ask: async () => true,
     spawnFn: (command, options) => { fake = spawn(process.execPath, [join(process.cwd(), "test", "fake-opencode-server.mjs"), "--port", /--port (\d+)/.exec(command)![1]], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...options.env, FAKE_LEADER_LOG: logFile } }); return fake; },
   });

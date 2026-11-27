@@ -1,9 +1,9 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { chatRequestErrorDetails } from "../server/chat-store.ts";
 
 // The Run handler must stay synchronous: the dispatcher only catches synchronous throws, so an async handler

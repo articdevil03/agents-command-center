@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { config, readWorkspaces, buildLeaderOptions, LEADER, WORKER, READER, TAB, OPENCODE_LEADER, CLAUDE_LEADER, exitWithin, withServer, script, bridgePost } from "./any-cli-helpers.ts";
 
-const FIXED_TOOLS = ["accept_planner_report", "begin_planning", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "reconcile_task_execution", "request_task_action", "verify_task_evidence"];
+const FIXED_TOOLS = ["accept_planner_report", "begin_planning", "create_task_from_owner_scope", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "propose_memory_change", "propose_work_rule_change", "read_memory", "reconcile_task_execution", "request_task_action", "submit_handover", "verify_task_evidence"];
 const SONNET_SEAT = { cli: "claude", model: READER.model, effort: READER.effort };
 
 // A saved fixed-crew file: the leader (with an optional advisor) and the Claude writer seat hold the given values; every other slot is unassigned.

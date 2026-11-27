@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mutations, COPIED_PATHS, hasDesignFolder, isRealRed, removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { runOwnedProof } from "./audit-p9-processes.ts";
-import { harnessSource } from "./source-text.ts";
+import { harnessSource, sourceText } from "./source-text.ts";
 import { spawn, spawnSync } from "node:child_process";
 
 const root = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
@@ -22,14 +22,14 @@ test("no test file calls rmSync with recursive: false (it always throws on a fol
   const entries = mutations.filter(([name]) => name.startsWith("guard-approval-"));
   assert.equal(entries.length, 80);
   for (const [name, file, from] of entries) {
-    if (process.env.CC_MUTATION_PROOF !== "1") assert.ok(readFileSync(join(root,file),"utf8").replaceAll("\r\n","\n").includes(from), name);
+    if (process.env.CC_MUTATION_PROOF !== "1") assert.ok(sourceText(file, root).includes(from), name);
   }
 });
 
  test("final2 mutation catalogue contains all 28 registered guards", () => {
   const entries = mutations.filter(([name]) => name.startsWith("guard-packc-final2-"));
   assert.equal(entries.length, 28);
-  if (process.env.CC_MUTATION_PROOF !== "1") for (const [name, file, from] of entries) assert.equal(readFileSync(join(root, file), "utf8").replaceAll("\r\n", "\n").split(from).length - 1, 1, name + " targets exactly one guard");
+  if (process.env.CC_MUTATION_PROOF !== "1") for (const [name, file, from] of entries) assert.equal(sourceText(file, root).split(from).length - 1, 1, name + " targets exactly one guard");
 });
 
 // Source-text guards for pack 3 review round 1 (the browser tests are too slow to run per mutation, and these fixes are about where a call sits).

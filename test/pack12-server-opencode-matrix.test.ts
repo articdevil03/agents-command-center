@@ -1,7 +1,7 @@
 // Pack 12 (steer in chat), the server side through real servers, part 3: the OpenCode idle matrix and the fix-round cases.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, statSync, utimesSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tabOf, sleep, fakeLog, reached, PAD, chatFile, withServer, unansweredNotices } from "./pack12-server-helpers.ts";
 
@@ -188,13 +188,10 @@ test("fix 8: Save clicked while a reply runs and a handed-back steer waits behin
     await c.start(tab, JSON.stringify([{ steerLate: "error" }, { say: "first " }, { sleep: 900 }, { say: "end " }]));
     await c.wait(() => c.streamed(tab).includes("first"), "streaming");
     c.steer(tab, steerText); // the CLI hands it back: it waits behind this reply
-    // The fake CLI writes no handover, so the test plants one whose time is a minute ahead: the server only asks that the file is newer than the moment Save
-    // started (which is taken after the steer's turn ends). A writer rewriting it every 2 ms could not do that under load: when the test process got no time
-    // inside Save's few milliseconds the file was older and Save was refused (the folder is the test's own temp folder).
+    // The fake submits content through the actual app tool. An existing file alone cannot confirm Save.
     const file = join(server.work, ".command-center", tab, "RESUME.md");
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, "handover");
-    const ahead = new Date(Date.now() + 60_000); utimesSync(file, ahead, ahead);
+    writeFileSync(file, "previous handover");
     c.send({ type: "save", tabId: tab });
     let saveAnswer: any;
     try {
@@ -212,6 +209,7 @@ handover file mtime - now: ${statSync(file).mtimeMs - Date.now()} ms
 server log tail: ${server.log().slice(-1500)}`);
     }
     assert.equal(saveAnswer.type, "saved", `Save succeeds after the steer's turn: ${JSON.stringify(saveAnswer)}`);
+    assert.equal(saveAnswer.receipt.local.status, "saved"); assert.equal(readFileSync(file, "utf8"), "handover");
     assert.equal(c.messages.some((m) => m.type === "error" && m.action === "save"), false, "no Save failure was reported");
     const log = fakeLog(server).filter((entry) => entry.cli === "codex" && entry.method === "turn/start");
     const order = log.map((entry) => String(entry.params.input[0].text));

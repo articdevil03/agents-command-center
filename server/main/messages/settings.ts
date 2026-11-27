@@ -8,12 +8,13 @@ import { ModeBusyError } from "../../settings.ts";
 import { validateInstallRequest, validateRemoveRequest } from "../../settings/cli-install.ts";
 import { broadcast, sendError, stateMessage } from "../broadcast.ts";
 import { stopLeaderSession } from "../leader-session.ts";
+import { denyLeaderApprovals, hasPendingApproval } from "../approvals.ts";
 import type { MessageHandler } from "./types.ts";
 import {
   acpClis, activeLeaderTurns, describeError, leaders, pendingHandoverReads, selectedTabId, setAcpClis, settingsService, workspaces, vaultCopyAttention, vaultSaveRetries,
 } from "../state.ts";
 import { acpLeaderOf, hasAcpLeader, leaderSeatOf, tabLocation } from "../tabs.ts";
-import { readCliId, requiredRequestId, runAsyncAction } from "../workspace.ts";
+import { readCliId, requiredRequestId, runAsyncAction, validateFolderPath } from "../workspace.ts";
 
 function onRefreshSettings(ws: WebSocket, message: any): void {
   const folder = tabLocation(selectedTabId)?.tab.folder ?? null;
@@ -53,7 +54,7 @@ function onSetNotesVault(ws: WebSocket, message: any): void {
 }
 function onSetDefaultProjectFolder(ws: WebSocket, message: any): void {
   const requestId = requiredRequestId(message.requestId);
-  runAsyncAction(ws, message.type, requestId, () => settingsService.setDefaultProjectFolder(requestId, message.folder));
+  runAsyncAction(ws, message.type, requestId, () => settingsService.setDefaultProjectFolder(requestId, validateFolderPath(message.folder, "Default project folder")));
   return;
 }
 function onMcpAdd(ws: WebSocket, message: any): void {
@@ -132,13 +133,16 @@ function onSetPermissionMode(ws: WebSocket, message: any): void {
       return new ModeBusyError(`Finish or stop ${(location && leaderSeatOf(location.tab))?.name ?? "the leader"}'s current turn first, then change the mode.`);
     };
     const running = leaders.get(tabId);
-    if (running && !running.isDead() && running.modeLocked?.()) throw busy();
+    const refusePendingForPlan = message.mode === "plan" && hasPendingApproval(tabId, true) && running?.planWhileApprovalPending === true;
+    if (running && !running.isDead() && running.modeLocked?.() && !refusePendingForPlan) throw busy();
     let appliedLeader: LeaderHandle | undefined;
     const mode = await settingsService.setPermissionMode(tabId, requestId, message.mode, message.confirm, async (nextMode) => {
       const leader = leaders.get(tabId);
       if (!leader || leader.isDead()) return true;
       // The real guard: this runs after earlier queued changes, so the leader (and its lock) may be a different one than at request time.
-      if (leader.modeLocked?.()) throw busy();
+      if (leader.modeLocked?.() && !(refusePendingForPlan && leader === running && nextMode === "plan")) throw busy();
+      // Release the pending vendor callback before its mode control request. The old card cannot authorize a Plan-only edit.
+      if (nextMode === "plan") denyLeaderApprovals(tabId, undefined, true);
       appliedLeader = leader;
       return leader.setPermissionMode(nextMode);
     }, (reason) => {

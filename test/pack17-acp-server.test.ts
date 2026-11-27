@@ -1,3 +1,5 @@
+import "./pack-b-isolation.ts";
+import { tmpdir } from "node:os";
 import { waitForServerStart } from "./server-start.ts";
 import test from "node:test";
 import { KILL_TIMEOUT_MS } from "../server/leader-common/types.ts";
@@ -5,12 +7,13 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { attachCrashCatcher } from "./crash-catcher.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
+import { CREW_UNSUPPORTED } from "../server/leader/crew-policy.ts";
 import { fixedProject, fixedTab, fixedWorkspaces } from "./fixed-server-fixture.ts";
 import { sleep, SECRET, LEADER_SLOT, WORKER, WORKER_SLOT, CLAUDE_LEADER, ACP_DEFAULT } from "./pack17-acp-helpers.ts";
 
@@ -19,47 +22,59 @@ const tabId = (n: number) => `p17-${n}`;
 type Server = { port: number; key: string; temp: string; data: string; work: string; child: ChildProcess; log: () => string; stop: () => Promise<void> };
 async function boot(firstRun = false): Promise<Server> {
   const temp = mkdtempSync(join(tmpdir(), "cc-pack17s-"));
-  const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), bin = join(temp, "bin");
-  for (const dir of [home, work, bin, join(data, "config"), ...(firstRun ? [] : [join(data, "chats")]), join(data, "scratch")]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(bin, "fake-acp.cmd"), "@echo off\r\n"); // found on PATH (outside every project folder); the test spawn runs the fake agent in its place
-  writeFileSync(join(work, "evilacp.cmd"), "@echo off\r\n"); // a program planted INSIDE the tab folder, which is on PATH
-  // Fixed saved tabs: every tab starts on the Claude leader (the roster's own pick); two start on an ACP leader (one planted inside the tab folder, one that is not in the list).
-  const tab = (id: string, leader: { cli: string; model: string; effort: string } = CLAUDE_LEADER) => fixedTab(id, work, { leader: leader as any }, id);
-  const tabs = [...Array.from({ length: TAB_COUNT }, (_, index) => tab(tabId(index + 1))), tab("p17-evil", { cli: "acp:evil", ...ACP_DEFAULT }), tab("p17-ghost", { cli: "acp:ghost", ...ACP_DEFAULT })];
-  if (firstRun) writeFileSync(join(data, "config", "first-run.json"), JSON.stringify({ version: 1, status: "pending", createdAt: "2026-01-01T00:00:00.000Z" }));
-  else {
-    writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p17", work, tabs), name: "P17" }])));
-    writeFileSync(join(data, "config", "acp-clis.json"), JSON.stringify({ clis: [{ id: "evil", name: "Evil", program: "evilacp", args: [] }] }));
+  try {
+    const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), bin = join(temp, "bin");
+    for (const dir of [home, work, bin, join(data, "config"), ...(firstRun ? [] : [join(data, "chats")]), join(data, "scratch")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(bin, "fake-acp.cmd"), "@echo off\r\n"); // found on PATH (outside every project folder); the test spawn runs the fake agent in its place
+    writeFileSync(join(work, "evilacp.cmd"), "@echo off\r\n"); // a program planted INSIDE the tab folder, which is on PATH
+    // Fixed saved tabs: every tab starts on the Claude leader (the roster's own pick); two start on an ACP leader (one planted inside the tab folder, one that is not in the list).
+    const tab = (id: string, leader: { cli: string; model: string; effort: string } = CLAUDE_LEADER) => fixedTab(id, work, { leader: leader as any }, id);
+    const tabs = [...Array.from({ length: TAB_COUNT }, (_, index) => tab(tabId(index + 1))), tab("p17-evil", { cli: "acp:evil", ...ACP_DEFAULT }), tab("p17-ghost", { cli: "acp:ghost", ...ACP_DEFAULT })];
+    disableFixtureCrewOnly(data, tabs.map(({ id }) => id));
+    if (firstRun) {
+      const file = join(data, "config", "workflow-gates.json"), gates = JSON.parse(readFileSync(file, "utf8"));
+      gates.defaults["crew-only"] = false;
+      gates.offChoices.push({ gate: "crew-only", scope: "global", at: new Date().toISOString(), ownerNote: "Setup fixture explicitly permits its ACP Leader." });
+      writeFileSync(file, JSON.stringify(gates));
+    }
+    if (firstRun) writeFileSync(join(data, "config", "first-run.json"), JSON.stringify({ version: 1, status: "pending", createdAt: "2026-01-01T00:00:00.000Z" }));
+    else {
+      writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p17", work, tabs), name: "P17" }])));
+      writeFileSync(join(data, "config", "acp-clis.json"), JSON.stringify({ clis: [{ id: "evil", name: "Evil", program: "evilacp", args: [] }] }));
+    }
+    const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
+    const key = randomBytes(32).toString("hex");
+    const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    const full: Record<string, string | undefined> = {
+      ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32, bin, work].join(";"),
+      CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
+      CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
+      FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, CLAUDE_CLI_PATH: process.execPath,
+    };
+    const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: full as NodeJS.ProcessEnv });
+    attachCrashCatcher(child.pid, "pack17-server");
+    let log = "";
+    child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+    // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
+    const port = await waitForServerStart(child, () => log);
+    return {
+      port, key, temp, data, work, child, log: () => log,
+      stop: async () => {
+        try {
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = new Promise((ok) => child.once("exit", ok));
+            child.once("error", () => {});
+            try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
+            await Promise.race([exited, sleep(8000)]);
+            if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
+          }
+        } finally { removeWithRetry(temp, 40, 500); }
+      },
+    };
+  } catch (error) {
+    removeWithRetry(temp);
+    throw error;
   }
-  const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
-  const key = randomBytes(32).toString("hex");
-  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const full: Record<string, string | undefined> = {
-    ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32, bin, work].join(";"),
-    CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
-    CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
-    FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, CLAUDE_CLI_PATH: process.execPath,
-  };
-  const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: full as NodeJS.ProcessEnv });
-  attachCrashCatcher(child.pid, "pack17-server");
-  let log = "";
-  child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
-  // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
-  const port = await waitForServerStart(child, () => log);
-  return {
-    port, key, temp, data, work, child, log: () => log,
-    stop: async () => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) {
-          const exited = new Promise((ok) => child.once("exit", ok));
-          child.once("error", () => {});
-          try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
-          await Promise.race([exited, sleep(8000)]);
-          if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
-        }
-      } finally { removeWithRetry(temp, 40, 500); }
-    },
-  };
 }
 async function client(server: Server) {
   const messages: any[] = [];
@@ -127,6 +142,7 @@ test("p29 first-run Add and Start launch nothing; first chat answers and calls t
     assert.equal(fakeLog(server).filter((row) => row.started).length, 0, "wizard must spawn no process");
     assert.equal(c.state().firstRun.required, false);
     const tab = c.state().projects[0].tabs[0];
+    disableFixtureCrewOnly(server.data, [tab.id]);
     assert.deepEqual(leaderOf(tab), { cli: "acp:fake-crew", ...ACP_DEFAULT });
     assert.equal(tab.permissionMode, "bypass");
     await c.chat(tab.id, "who is in the crew?");
@@ -135,7 +151,7 @@ test("p29 first-run Add and Start launch nothing; first chat answers and calls t
     assert.match(c.answers(tab.id).at(-1)!.text, /^crew ok: 200$/);
     const row = fakeLog(server).find((entry) => entry.bridgeTools);
     assert.ok(row, "first chat used the bridge");
-    assert.deepEqual([...row.bridgeTools].sort(), ["accept_planner_report", "begin_planning", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "reconcile_task_execution", "request_task_action", "verify_task_evidence"]);
+    assert.deepEqual([...row.bridgeTools].sort(), ["accept_planner_report", "begin_planning", "create_task_from_owner_scope", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "propose_memory_change", "propose_work_rule_change", "read_memory", "reconcile_task_execution", "request_task_action", "submit_handover", "verify_task_evidence"]);
     assert.deepEqual(Object.keys(JSON.parse(row.bridgeTask)).sort(), ["executions", "task"]);
     assert.equal(fakeLog(server).filter((row) => row.started && row.cli === "acp").length, 1);
   } finally { c.close(); await server.stop(); }
@@ -147,7 +163,8 @@ test("D1: Settings adds a CLI by its start command; nothing that needs a shell i
     assert.deepEqual(c.state().acpClis.map((cli: any) => cli.id), ["evil"], "the saved list is loaded at start");
     assert.deepEqual(await c.request({ type: "addAcpCli", name: "Fake basic", command: "fake-acp --scenario=basic" }), { ok: true });
     const added = c.state().acpClis.find((cli: any) => cli.id === "fake-basic");
-    assert.deepEqual(added, { id: "fake-basic", name: "Fake basic", program: "fake-acp", args: ["--scenario=basic"], kind: "acp:fake-basic", leaderEligible: true });
+    assert.deepEqual(added, { id: "fake-basic", name: "Fake basic", program: "fake-acp", args: ["--scenario=basic"], kind: "acp:fake-basic", leaderEligible: true,
+      setup: { enforcedLeader: false, reason: CREW_UNSUPPORTED, requiredGateOff: "crew-only", requiresFullAccessConsent: true } });
     assert.deepEqual(JSON.parse(readFileSync(join(server.data, "config", "acp-clis.json"), "utf8")).clis.map((cli: any) => cli.id), ["evil", "fake-basic"]);
     const before = readFileSync(join(server.data, "config", "acp-clis.json"), "utf8");
     for (const command of ["fake-acp && calc", "fake-acp | more", 'fake-acp "x y"', "..\\fake-acp", "C:\\tools\\fake-acp --acp", "fake-acp %PATH%"]) {
@@ -267,7 +284,7 @@ test("D4: Stop ends the ACP leader's process; the next message starts a new one"
   } finally { c.close(); await server.stop(); }
 });
 
-test("D5: the nine fixed tools reach an ACP leader through the real bridge with its own token; an error and a death are shown plainly", async () => {
+test("D5: the fourteen fixed tools reach an ACP leader through the real bridge with its own token; an error and a death are shown plainly", async () => {
   const server = await boot(); const c = await client(server);
   try {
     await useAcp(c, tabId(5), "crew");
@@ -276,7 +293,7 @@ test("D5: the nine fixed tools reach an ACP leader through the real bridge with 
     assert.match(c.answers(tabId(5)).at(-1)!.text, /^crew ok: 200$/);
     const row = fakeLog(server).find((entry) => entry.bridgeTools);
     assert.ok(row, "the agent used the bridge");
-    assert.deepEqual([...row.bridgeTools].sort(), ["accept_planner_report", "begin_planning", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "reconcile_task_execution", "request_task_action", "verify_task_evidence"], "the nine fixed tools, nothing of the old crew tools");
+    assert.deepEqual([...row.bridgeTools].sort(), ["accept_planner_report", "begin_planning", "create_task_from_owner_scope", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "propose_memory_change", "propose_work_rule_change", "read_memory", "reconcile_task_execution", "request_task_action", "submit_handover", "verify_task_evidence"], "the fourteen fixed tools, nothing of the old crew tools");
     assert.deepEqual(Object.keys(JSON.parse(row.bridgeTask)).sort(), ["executions", "task"], "get_fixed_task answered through the bridge with this tab's saved task");
     const labels = c.messages.filter((m) => m.type === "leaderActivity" && m.tabId === tabId(5)).map((m) => m.label).filter(Boolean);
     assert.ok(!labels.some((label: string) => /crew/i.test(label)), `a crew tool shows as a crew run, not a step: ${JSON.stringify(labels)}`);

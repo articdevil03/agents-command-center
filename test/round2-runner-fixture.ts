@@ -1,6 +1,9 @@
+import "./pack-b-isolation.ts";
+import { DATA_FOLDERS } from "../server/data-layout.ts";
 import { secretVariants, redactSecrets } from "../server/secret-redaction.ts";
 import { createSecretStream } from "../server/leader-opencode/secret-stream.ts";
 import { EventEmitter } from "node:events";
+import { RecordingInput } from "./recording-input.ts";
 import { appendFileSync, readFileSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { StringDecoder } from "node:string_decoder";
@@ -17,14 +20,15 @@ export function loadRunnerHarness(options: { treeWatch?: () => leaderCommon.Tree
   const testRoot = options.testRoot ?? tempRoot();
   mkdirSync(path.join(testRoot, "server"), { recursive: true });
   mkdirSync(path.join(testRoot, "logs"), { recursive: true });
-  // The runner, the crew-tools helpers it imports (runner-crew.ts) and its shutdown tracking (runner/lifecycle.ts) are loaded as one source.
-  const runnerSource = ["server/runner-crew.ts", "server/runner/lifecycle.ts", "server/runner.ts"].map((file) => stripTypeScriptTypes(readFileSync(file, "utf8"))
+  // Dependencies precede the runner in the shared VM context.
+  const runnerSource = ["server/runner-crew.ts", "server/runner/lifecycle.ts", "server/runner/command.ts", "server/runner/brief-input.ts", "server/runner.ts"].map((file) => stripTypeScriptTypes(readFileSync(file, "utf8"))
     .replace(/^import\s+(?:.|\r?\n)*?from\s+["'][^"']+["'];\r?\n/gm, "")
+    .replace(/^export\s*\{[^}]*\}\s*from\s*["'][^"']+["'];?\r?\n/gm, "")
     .replaceAll("import.meta.url", '"file:///server/runner.ts"')
     .replaceAll("export ", "")).join("\n");
   const module = runInNewContext(`(() => { ${runnerSource}\n const optional = (name) => { try { return eval(name); } catch { return undefined; } };
  return { buildCommand, runSeat, killRun, killRunAndConfirm: optional("killRunAndConfirm"), isRunning, isSeatRunning: optional("isSeatRunning"), runIdsForSeat, canRunWrite, unconfirmedPid, releaseUnconfirmedRun, stopAllRunning, logsDir, drainWorkers, closeWorkerAdmission, workerAdmissionClosed, WORKER_DRAIN_MS }; })()`, {
-    secretVariants, redactSecrets, createSecretStream,
+    DATA_FOLDERS, secretVariants, redactSecrets, createSecretStream,
     ...path, mkdirSync, writeFileSync, appendFileSync, unlinkSync, Buffer, StringDecoder, spawn: options.spawn ?? (() => isolatedRunnerProc(0)),
     fileURLToPath: () => path.join(testRoot, "server", "runner.ts"), process: { env: { CC_DATA_DIR: "C:/never-open-this", CC_TEST_FORCE_PACKAGED: "1" } },
     isValidModel: config.isValidModel, isValidEffort: config.isValidEffort, isAcpKind: config.isAcpKind, createAcpLeader, formatExitMarker: history.formatExitMarker,
@@ -37,7 +41,7 @@ export function loadRunnerHarness(options: { treeWatch?: () => leaderCommon.Tree
 }
 
 export function isolatedRunnerProc(pid = 9123) {
-  return Object.assign(new EventEmitter(), { pid, stdout: new EventEmitter(), stderr: new EventEmitter() }) as any;
+  return Object.assign(new EventEmitter(), { pid, stdin: new RecordingInput(), stdout: new EventEmitter(), stderr: new EventEmitter() }) as any;
 }
 
 export function isolatedRunnerCapture() {

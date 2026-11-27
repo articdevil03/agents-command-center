@@ -1,8 +1,9 @@
+import { modelCapabilities, type ModelCapabilities } from "../../fixed-crew/model-eligibility.ts";
 import { stripVTControlCharacters } from "node:util";
 import { isSafeShape } from "../../config-files.ts";
 import type { RunCli } from "../types.ts";
 
-export type OpenCodeModelInfo = { value: string; providerID: string; modelID: string; displayName: string; variants: string[] | null };
+export type OpenCodeModelInfo = { value: string; providerID: string; modelID: string; displayName: string; variants: string[] | null; capabilities?: ModelCapabilities };
 export const validOpenCodeId = (value: unknown): value is string => isSafeShape(value)
   && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._/:-]+$/.test(value);
 
@@ -46,7 +47,8 @@ export function parseOpenCodeModelInfo(output: string): OpenCodeModelInfo[] | nu
       if (variants.some((variant) => !isSafeShape(variant) || !/^[A-Za-z0-9._-]+$/.test(variant)
         || !body.variants[variant] || typeof body.variants[variant] !== "object" || Array.isArray(body.variants[variant]))) return null;
       const info: OpenCodeModelInfo = { value, providerID: body.providerID, modelID: body.id,
-        displayName: typeof body.name === "string" && body.name.trim() ? body.name : body.id, variants };
+        displayName: typeof body.name === "string" && body.name.trim() ? body.name : body.id, variants,
+        ...(modelCapabilities(body.capabilities) ? { capabilities: modelCapabilities(body.capabilities) } : {}) };
       const serialized = JSON.stringify(body), previous = bodies.get(value);
       if (previous && previous !== serialized) return null;
       bodies.set(value, serialized);

@@ -1,3 +1,5 @@
+import { settlePlannerReportsForTab } from "../fixed-crew/task-presentation.ts";
+import { crewOnlyOn, assertCrewAdapter } from "../leader/crew-policy.ts";
 import { assertCliAvailable } from "../settings/cli-availability.ts";
 import { writeAcpClis, acpKindOf } from "../config.ts";
 import { assertCatalogLeaderEligible } from "../settings/catalog-acp.ts";
@@ -16,7 +18,7 @@ import { broadcast, broadcastUsageState, stateMessage } from "./broadcast.ts";
 import { openBridge } from "./crew-tools.ts";
 import { knownLeaderStartFailure, finishLeaderTurn, handleMissedSteer, noteUnansweredSteer, settleLeaderTurnWaiters } from "./leader-turn.ts";
 import {
-  HOST, acpClis, acpSpawn, activeLeaderTurns, boundPort, chatStore, claudeCliPath, describeError, folderActivity, handoverReadTurns, lateSteers,
+  dataRoot, HOST, acpClis, acpSpawn, activeLeaderTurns, boundPort, chatStore, claudeCliPath, describeError, folderActivity, handoverReadTurns, lateSteers,
   leaderInstances, leaderJobs, leaderModels, leaderQuery, leaderSeats, leaderSpawn, leaderStartTimeoutMs, leaderTurnResolvers, leaderTurnTimeoutMs, leaderTurnText, leaderUsage,
   leaders, pendingHandoverReads, setAcpClis, settingsService, steeredTurns,
 } from "./state.ts";
@@ -28,6 +30,7 @@ import { requireFixedAssignment } from "./fixed-task-launch.ts";
 import { fixedLeaderSpecs } from "./fixed-task-tools.ts";
 import { assertWorkspaceRecoveryReady } from "../fixed-crew/recovery.ts";
 import { fixedGitOperations } from "./fixed-task-actions.ts";
+import { forgetLeaderMemory } from "./memory-context.ts";
 
 // A leader that fails to start leaves nothing registered: no instance, no live seat settings, no bridge token.
 export function createTabLeader(tabId: string): LeaderHandle {
@@ -96,6 +99,8 @@ function startTabLeader(tabId: string, revokeOnFailure: { run: () => void }): Le
   if (isFixedTab(location.tab)) requireFixedAssignment(tabId, "leader");
   const lead = leaderSeatOf(location.tab);
   if (!lead) throw new Error(`tab "${tabId}" has no leader slot`);
+  const crewOnly = () => crewOnlyOn(dataRoot, tabId);
+  assertCrewAdapter(leaderKindOf(lead.cli), crewOnly);
   assertCliAvailable(lead.cli, settingsService.state);
   // Every tab is a fixed crew; a tab without one has no tools to offer.
   const toolDeps: LeaderToolDeps = { fixedSpecs: () => isFixedTab(location.tab) ? fixedLeaderSpecs(tabId, instance) : [], tabName: location.tab.name };
@@ -175,16 +180,16 @@ function startTabLeader(tabId: string, revokeOnFailure: { run: () => void }): Le
     assertCatalogLeaderEligible(acp, settingsService.state);
     const bridge = openBridge(tabId, buildLeaderToolSpecs(toolDeps));
     revokeBridge = bridge.revoke;
-    leader = createAcpLeader(seat, location.tab.folder, callbacks, { cli: acp, loadKey: async () => { await settingsService.cliKeys.prepareConnection(acp); return settingsService.cliKeys.launch(acp); }, bridge: { url: `http://${HOST}:${boundPort}/api/leader-mcp/${encodeURIComponent(tabId)}`, token: bridge.token }, spawnFn: acpSpawn, startTimeoutMs: leaderStartTimeoutMs });
+    leader = createAcpLeader(seat, location.tab.folder, callbacks, { crewOnly, cli: acp, loadKey: async () => { await settingsService.cliKeys.prepareConnection(acp); return settingsService.cliKeys.launch(acp); }, bridge: { url: `http://${HOST}:${boundPort}/api/leader-mcp/${encodeURIComponent(tabId)}`, token: bridge.token }, spawnFn: acpSpawn, startTimeoutMs: leaderStartTimeoutMs });
   } else if (leaderKind === "codex") {
-    leader = createCodexLeader(seat, location.tab.folder, callbacks, { tools: buildLeaderToolSpecs(toolDeps), mode, ask, savedAsks, vaultPath, spawnFn: leaderSpawn, startTimeoutMs: leaderStartTimeoutMs, turnTimeoutMs: leaderTurnTimeoutMs });
+    leader = createCodexLeader(seat, location.tab.folder, callbacks, { crewOnly, tools: buildLeaderToolSpecs(toolDeps), mode, ask, savedAsks, vaultPath, spawnFn: leaderSpawn, startTimeoutMs: leaderStartTimeoutMs, turnTimeoutMs: leaderTurnTimeoutMs });
   } else if (leaderKind === "opencode") {
     const bridge = openBridge(tabId, buildLeaderToolSpecs(toolDeps));
     revokeBridge = bridge.revoke;
-    leader = createOpencodeLeader(seat, location.tab.folder, callbacks, { bridge: { url: `http://${HOST}:${boundPort}/api/leader-mcp/${encodeURIComponent(tabId)}`, token: bridge.token }, mode, ask, savedAsks, vaultPath, spawnFn: leaderSpawn, startTimeoutMs: leaderStartTimeoutMs });
+    leader = createOpencodeLeader(seat, location.tab.folder, callbacks, { crewOnly, bridge: { url: `http://${HOST}:${boundPort}/api/leader-mcp/${encodeURIComponent(tabId)}`, token: bridge.token }, mode, ask, savedAsks, vaultPath, spawnFn: leaderSpawn, startTimeoutMs: leaderStartTimeoutMs });
   } else {
     // The advisor is read when the Claude session starts: a change applies from the next session.
-    leader = createLeader({ ...seat, ...(lead.advisor ? { advisor: lead.advisor } : {}) }, location.tab.folder, claudeCliPath, callbacks, { mcpServers: { "tab-crew": createLeaderTools(toolDeps) }, allowedTools: buildLeaderToolSpecs(toolDeps).map((s) => `mcp__tab-crew__${s.name}`) }, mode, ask, leaderQuery, savedAsks, vaultPath());
+    leader = createLeader({ ...seat, ...(lead.advisor ? { advisor: lead.advisor } : {}) }, location.tab.folder, claudeCliPath, callbacks, { mcpServers: { "tab-crew": createLeaderTools(toolDeps) }, allowedTools: buildLeaderToolSpecs(toolDeps).map((s) => `mcp__tab-crew__${s.name}`) }, mode, ask, leaderQuery, savedAsks, vaultPath(), crewOnly);
   }
   leaders.set(tabId, leader);
   if (isFixedTab(location.tab)) fixedLeaderSettings.set(tabId, fixedLeaderSignature(tabId));
@@ -192,12 +197,13 @@ function startTabLeader(tabId: string, revokeOnFailure: { run: () => void }): Le
 }
 export function fixedLeaderSignature(tabId: string): string {
   const fixed = fixedCrewOf(tabLocation(tabId)!.tab);
-  return JSON.stringify({ assignment: fixed.preferences.leader.assignment, extras: fixed.roleExtras.leader ?? "", defaults: DEFAULTS_VERSION });
+  return JSON.stringify({ assignment: fixed.preferences.leader.assignment, extras: fixed.roleExtras.leader ?? "", defaults: DEFAULTS_VERSION, crewOnly: crewOnlyOn(dataRoot, tabId) });
 }
 // A turn waiting for a retired leader to exit has a resolver but no leader yet: Stop all and shutdown must end it too.
 export function leadersAndWaitingTurns(): string[] { return [...new Set([...leaders.keys(), ...leaderTurnResolvers.keys()])]; }
 export function stopLeaderSession(tabId: string, clearUsage = false, interruptedTurnError?: string, preserveSteers = false): void {
   leaderVaultPaths.delete(tabId);
+  forgetLeaderMemory(tabId); // the next Leader has seen nothing yet
   fixedGitOperations.cancelTab(tabId);
   // Handed-back steers still waiting behind the reply being stopped are dropped with it (the notice below says so); a failed finish below reads them first.
   const waitingBehind = (lateSteers.get(tabId)?.length ?? 0) > 0;
@@ -216,10 +222,12 @@ export function stopLeaderSession(tabId: string, clearUsage = false, interrupted
       activeLeaderTurns.delete(tabId);
       endTurnWindow(tabId);
       leaderTurnText.delete(tabId);
-      if (partial.trim()) {
-        try { broadcast({ type: "chatMessage", ...chatStore.appendMessage(tabId, "assistant", `${partial}\n\n(Stopped before it finished.)`) }); }
-        catch (err) { broadcast({ type: "error", message: `could not save the stopped answer to the chat log: ${describeError(err)}` }); }
-      }
+      try {
+        const message = partial.trim()
+          ? chatStore.appendMessage(tabId, "assistant", `${partial}\n\n(Stopped before it finished.)`)
+          : chatStore.appendMessage(tabId, "notice", "Stopped before the first reply. Nothing from this reply is in the chat.");
+        broadcast({ type: "chatMessage", ...message });
+      } catch (err) { broadcast({ type: "error", message: `could not save the stopped answer to the chat log: ${describeError(err)}` }); }
       // A Clear or Undo empties the chat, so there is nothing to explain; any other stop leaves the steered message in the chat.
       if ((steeredTurns.has(tabId) || waitingBehind) && !clearUsage) noteUnansweredSteer(tabId);
       pending.onReply?.((pending.earlier ?? "") + partial);
@@ -230,6 +238,7 @@ export function stopLeaderSession(tabId: string, clearUsage = false, interrupted
   }
   // Only automatic between-turn replacement retains the accepted messages. User Stop/Clear keeps the default cancellation.
   if (!preserveSteers) { lateSteers.delete(tabId); steeredTurns.delete(tabId); }
+  settlePlannerReportsForTab(tabId); // a replaced Leader never answers for the old Leader's Planner report
   // What this leader was doing ends with it (Stop, Clear, a new folder or CLI, a replaced dead leader); its background jobs end in its onStop.
   setLeaderActivity(tabId, null);
   const leader = leaders.get(tabId);

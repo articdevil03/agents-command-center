@@ -1,14 +1,16 @@
+import { DATA_FOLDERS } from "./data-layout.ts";
 import { appendFileSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveDataRoot } from "./data-root.ts";
 import { keepBadCopy } from "./safe-file.ts";
+import { attachmentNames, type AttachmentNames } from "./main/attachment-metadata.ts";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 // A job a Planner handed the leader: the full brief the leader was sent (the notice text shows it cut).
 export type JobNotice = { from: string; brief: string };
-export type ChatMessage = { tabId: string; revision: number; role: "user" | "assistant" | "notice"; text: string; images?: string[]; files?: string[]; requestId?: string; job?: JobNotice; at: number };
+export type ChatMessage = AttachmentNames & { tabId: string; revision: number; role: "user" | "assistant" | "notice"; text: string; images?: string[]; files?: string[]; requestId?: string; job?: JobNotice; at: number };
 type ChatLine =
   | ({ type: "message" } & ChatMessage)
   | { type: "clear"; tabId: string; revision: number; at: number }
@@ -18,6 +20,9 @@ type ChatLine =
 const ROLES = new Set(["user", "assistant", "notice"]);
 const isJobNotice = (value: unknown): value is JobNotice => typeof value === "object" && value !== null && typeof (value as JobNotice).from === "string" && typeof (value as JobNotice).brief === "string";
 export type ChatSnapshot = { messages: ChatMessage[]; revision: number; savedRevision: number };
+function copyChatMessage(message: ChatMessage): ChatMessage {
+  return { ...message, ...(message.images ? { images: [...message.images] } : {}), ...(message.files ? { files: [...message.files] } : {}), ...attachmentNames(message, message.images ?? [], message.files ?? []) };
+}
 
 export function isTabSlug(value: unknown): value is string {
   return typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
@@ -50,7 +55,7 @@ export class ChatStore {
   // A file that ends in a torn line (no newline) must not get the next message glued onto that line.
   private readonly unterminated = new Set<string>();
 
-  constructor(directory = join(resolveDataRoot(process.env, repoRoot), "chats")) {
+  constructor(directory = join(resolveDataRoot(process.env, repoRoot), DATA_FOLDERS.chats)) {
     this.directory = directory;
   }
 
@@ -95,6 +100,7 @@ export class ChatStore {
           text: entry.text,
           ...(entry.images?.length ? { images: [...entry.images] } : {}),
           ...(entry.files?.length ? { files: [...entry.files] } : {}),
+          ...attachmentNames(entry, entry.images ?? [], entry.files ?? []),
           ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}),
           ...(entry.job !== undefined ? { job: { from: entry.job.from, brief: entry.job.brief } } : {}),
           at: entry.at,
@@ -118,7 +124,7 @@ export class ChatStore {
         if (!validMessages || !Number.isSafeInteger(entry.savedRevision) || entry.savedRevision < 0 || entry.savedRevision > entry.revision || (entry.revision > current.revision && !torn.length)) {
           throw new Error(`invalid transcript restore in ${tabId}.jsonl at line ${index + 1}`);
         }
-        current.messages = known.map((message) => ({ ...message, ...(message.images?.length ? { images: [...message.images] } : {}), ...(message.files?.length ? { files: [...message.files] } : {}) }));
+        current.messages = known.map(copyChatMessage);
         current.revision = entry.revision;
         current.savedRevision = entry.savedRevision;
       } else if (entry.type === "saved") {
@@ -139,7 +145,7 @@ export class ChatStore {
 
   snapshot(tabId: string): ChatSnapshot {
     const value = this.load(tabId);
-    return { messages: value.messages.map((message) => ({ ...message, ...(message.images ? { images: [...message.images] } : {}), ...(message.files ? { files: [...message.files] } : {}) })), revision: value.revision, savedRevision: value.savedRevision };
+    return { messages: value.messages.map(copyChatMessage), revision: value.revision, savedRevision: value.savedRevision };
   }
 
   // A transcript that cannot be read opens as an empty chat at revision 0 (the tab's chatProblem says why), so a damaged tab can still be selected and cleared.
@@ -170,11 +176,11 @@ export class ChatStore {
     this.unterminated.delete(tabId);
   }
 
-  appendMessage(tabId: string, role: ChatMessage["role"], text: string, images: string[] = [], at = Date.now(), requestId?: string, files: string[] = []): ChatMessage {
+  appendMessage(tabId: string, role: ChatMessage["role"], text: string, images: string[] = [], at = Date.now(), requestId?: string, files: string[] = [], names: AttachmentNames = {}): ChatMessage {
     if (typeof text !== "string") throw new Error("chat text must be a string");
     if (requestId !== undefined && !isSafeRequestId(requestId)) throw new Error("invalid request id");
     if (!Array.isArray(files) || files.some((file) => typeof file !== "string")) throw new Error("chat files must be paths");
-    return this.add(tabId, { role, text, ...(images.length ? { images: [...images] } : {}), ...(files.length ? { files: [...files] } : {}), ...(requestId !== undefined ? { requestId } : {}), at });
+    return this.add(tabId, { role, text, ...(images.length ? { images: [...images] } : {}), ...(files.length ? { files: [...files] } : {}), ...attachmentNames(names, images, files), ...(requestId !== undefined ? { requestId } : {}), at });
   }
 
   // A job handed to the leader: a notice in the chat that also carries the full brief, so the leader's rebuilt context and Save's history can tell it.
@@ -216,7 +222,7 @@ export class ChatStore {
       || !Number.isSafeInteger(snapshot.savedRevision) || snapshot.savedRevision < 0 || snapshot.savedRevision > snapshot.revision) {
       throw new Error("invalid transcript restore");
     }
-    const messages = snapshot.messages.map((message) => ({ ...message, ...(message.images?.length ? { images: [...message.images] } : {}), ...(message.files?.length ? { files: [...message.files] } : {}) }));
+    const messages = snapshot.messages.map(copyChatMessage);
     this.append({ type: "restore", tabId, messages, revision: snapshot.revision, savedRevision: snapshot.savedRevision, at });
     current.messages = messages;
     current.revision = snapshot.revision;

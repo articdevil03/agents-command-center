@@ -1,8 +1,8 @@
+import { scratchDir } from "./temp-root.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { runInNewContext } from "node:vm";
@@ -11,7 +11,7 @@ import { validateLoginUrl } from "../server/settings/cli-login-policy.js";
 
 const KEY = "ccTEST-KEY-" + randomUUID();
 function fixture() {
-  const dir = fs.mkdtempSync(join(tmpdir(), "cc-key-store-"));
+  const dir = scratchDir("cc-key-store-");
   const key = randomBytes(32); let enabled = true;
   const safeStorage = {
     isEncryptionAvailable: () => enabled,

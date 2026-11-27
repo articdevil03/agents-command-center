@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -40,7 +41,7 @@ test("wizard and Settings render Copilot Install, progress, cancel, Installed, T
 });
 
 test("Settings Cancel and Stop again send only the current server-owned installation ID", () => {
-  const source = readFileSync(new URL("../public/app/11-settings-render.js", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../public/app/10a-settings-editors.js", import.meta.url), "utf8");
   const start = source.indexOf('      const action = button.dataset.settingAction;');
   const end = source.indexOf('\n    }));', start);
   assert.ok(start > 0 && end > start, "the actual Settings click handler must be found");

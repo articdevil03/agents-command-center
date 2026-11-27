@@ -9,6 +9,7 @@ import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { runOwnedProof } from "./audit-p9-processes.ts";
 import { writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { createRequire } from "node:module";
 
 test("dist staging, quarantine, restore, locks and publish ordering use temp fixtures", async () => {
   const proof = fileURLToPath(new URL("../scripts/packaged-smoke-proof.mjs", import.meta.url));
@@ -18,7 +19,10 @@ test("dist staging, quarantine, restore, locks and publish ordering use temp fix
   // Production starts Node directly. Its shell-only test override adds a cmd tree
   // that taskkill cannot query in the sandbox. Keep the fabricated builder on the
   // same direct-child boundary as the production builder, with a real timeout/kill.
+  const localElectron = fileURLToPath(new URL("../node_modules/electron/dist/electron.exe", import.meta.url));
+  const installedElectron = createRequire(import.meta.url)("electron");
   writeFileSync(preload, `import assert from 'node:assert/strict'; import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';
+const spawnSync=cp.spawnSync; cp.spawnSync=(command,args,options)=>spawnSync(command===${JSON.stringify(localElectron)}?${JSON.stringify(installedElectron)}:command,args,options);
 const spawn=cp.spawn; cp.spawn=(command,args,options)=>{
 if(options?.shell && command===process.env.CC_DIST_BUILD_OVERRIDE){
  const match=command.match(/^"([^"]+)" "([^"]+)"$/); assert.ok(match,'exact fabricated builder command'); assert.deepEqual(args,[]);

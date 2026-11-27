@@ -1,3 +1,6 @@
+import { saveReceipts } from "./save-handover.ts";
+import { isInternalDataPath } from "../project-folders.ts";
+import { queueTabScratchCleanup } from "../fixed-crew/task-scratch-cleanup.ts";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -7,6 +10,8 @@ import { writeWorkspaces } from "../config.ts";
 import { isRunning, logsDir } from "../runner.ts";
 import { isTabSlug, readChatRequestId } from "../chat-store.ts";
 import { readGitChanges, readTabNotes } from "../changes.ts";
+import { memoryStoreFor } from "../memory/store.ts";
+import { memoryBusy } from "./memory-context.ts";
 import type { CliId } from "../settings.ts";
 import { hasPendingApproval } from "./approvals.ts";
 import { broadcast, sendError, stateMessage } from "./broadcast.ts";
@@ -58,8 +63,9 @@ export function validateFolderPath(value: unknown, label = "folder"): string {
   const input = value.trim();
   if (!isAbsolute(input) || input.split(/[\\/]+/).includes("..")) throw new Error(`${label} must be an absolute directory path without traversal`);
   let canonical: string;
-  try { canonical = realpathSync(input); } catch { throw new Error(`${label} folder does not exist`); }
+  try { canonical = realpathSync(input); } catch { throw new Error(`${label.endsWith("folder") ? label : `${label} folder`} does not exist`); }
   if (!statSync(canonical).isDirectory()) throw new Error(`${label} must be a directory`);
+  if (isInternalDataPath(dataRoot, canonical)) throw new Error("Choose a project folder, not the Command Center app-data root or an internal state folder.");
   if (isBroadProjectFolder(canonical)) throw new Error("Choose a project folder, not your whole home folder or a system folder.");
   return canonical;
 }
@@ -99,7 +105,10 @@ export async function refreshTabDetails(tabId: string): Promise<void> {
   const generation = (changeGeneration.get(tabId) ?? 0) + 1;
   changeGeneration.set(tabId, generation);
   if (tabId === selectedTabId) settingsService.refreshProjectInstructions(folder);
-  const [changes, notes] = await Promise.all([readGitChanges(folder, cliRunner), readTabNotes(folder, tabId)]);
+  // A handover the owner deleted in Memory stays hidden here too, so the older shared file does not come back.
+  // A store that cannot be opened hides nothing (no memory information); it never throws a raw error into the unattended refresh.
+  const hidden = (() => { try { return memoryStoreFor(dataRoot).handoverSuppressed(tabId); } catch { return false; } })();
+  const [changes, notes] = await Promise.all([readGitChanges(folder, cliRunner), hidden ? { path: null, content: "", truncated: false } : readTabNotes(folder, tabId)]);
   const current = tabLocation(tabId);
   if (!current || current.tab.folder !== folder || changeGeneration.get(tabId) !== generation) return;
   changesByTab.set(tabId, changes);
@@ -116,11 +125,14 @@ export function syncWorkspace(next: WorkspacesShape, afterPersist?: () => void):
   try { settingsService.removePermissionModes(removedTabs.map((tab) => tab.id)); }
   catch (err) { broadcast({ type: "error", message: `could not clear saved modes for removed tabs: ${describeError(err)}` }); }
   for (const tab of removedTabs) {
+    try { queueTabScratchCleanup(dataRoot, tab.id); }
+    catch (err) { console.error(`Scratch cleanup queue failed: ${describeError(err)}`); broadcast({ type: "error", message: `Scratch cleanup pending for removed tab: ${describeError(err)}` }); }
     try { requestsStore.markDestinationRemoved(tab.id); }
     catch (err) { broadcast({ type: "error", message: `could not update requests for removed tab: ${describeError(err)}` }); }
     stopLeaderSession(tab.id, true);
     pendingHandoverReads.delete(tab.id);
     vaultSaveRetries.delete(tab.id); vaultCopyAttention.delete(tab.id);
+    saveReceipts.delete(tab.id);
     tabs.delete(tab.id);
     changesByTab.delete(tab.id); notesByTab.delete(tab.id); changeGeneration.set(tab.id, (changeGeneration.get(tab.id) ?? 0) + 1);
     // Nothing of a removed tab may linger in memory. Its chat file stays on disk (no transcript is deleted), and its id is never handed out again (makeTabId).
@@ -146,7 +158,7 @@ export function saveWorkspaceDraft(): WorkspacesShape { return clone(workspaces)
 export function tabHasActiveWork(tabId: string, allowApprovalStop = false): boolean {
   const runtime = tabs.get(tabId);
   // A process from an earlier session that was never confirmed closed may still be working in this tab's folder.
-  return launchSafety.uncertain.some((row) => row.seatId.startsWith(`${tabId}.`)) || savingTabs.has(tabId) || (activeLeaderTurns.has(tabId) && !(allowApprovalStop && hasPendingApproval(tabId))) || [...runContexts.values()].some((context) => context.tabId === tabId && isRunning(context.run.runId)) || (runtime?.state.runs.some((run) => run.status === "working") ?? false);
+  return launchSafety.uncertain.some((row) => row.seatId.startsWith(`${tabId}.`)) || savingTabs.has(tabId) || memoryBusy(tabId) || (activeLeaderTurns.has(tabId) && !(allowApprovalStop && hasPendingApproval(tabId))) || [...runContexts.values()].some((context) => context.tabId === tabId && isRunning(context.run.runId)) || (runtime?.state.runs.some((run) => run.status === "working") ?? false);
 }
 // A launch counts from the moment it starts (runContexts), the engine's working run from its start event.
 // A stop that was not confirmed may still be running, so its seat stays locked until the exit is confirmed or the owner releases it (a legacy row with no "." names no seat).
@@ -158,11 +170,20 @@ function allTabIds(): Set<string> { return new Set(workspaces.projects.flatMap((
 function tabIdHasHistory(id: string): boolean {
   for (const folder of ["tasks", "executions"]) { try { statSync(join(dataRoot, folder, `${id}.json`)); return true; } catch { /* no task history */ } }
   try { statSync(join(chatStore.directory, `${id}.jsonl`)); return true; } catch { /* no chat file */ }
+  // Saved notes outlive their tab (the owner manages them in Memory), so an id that still has any are not handed to a new tab.
+  // A store that cannot be opened is "unknown", and an unknown history is treated as USED so a different id is tried; a raw system error never leaves here.
+  try { if (memoryStoreFor(dataRoot).exists(id)) return true; } catch { return true; }
   try { return readdirSync(logsDir).some((name) => name.toLowerCase().startsWith(`${id.toLowerCase()}.`)); } catch { return false; }
 }
 export function makeTabId(requested: unknown, prefix: string): string {
-  const id = requested === undefined ? `${prefix}-${randomUUID().slice(0, 8)}` : requested;
+  // A generated id is held to the same rules as a given one: it loops until it is free and has no history (saved notes, chat, task or logs).
+  let id: unknown = requested;
+  for (let attempt = 0; requested === undefined; attempt++) {
+    id = `${prefix}-${randomUUID().slice(0, 8)}`;
+    if (!isTabSlug(id) || (!allTabIds().has(id.toLowerCase()) && !tabIdHasHistory(id))) break; // an invalid prefix falls through to the error below
+    if (attempt >= 50) throw new Error("could not find a free tab id");
+  }
   if (!isTabSlug(id) || allTabIds().has(id.toLowerCase())) throw new Error(`invalid or duplicate tab id: ${String(id)}`);
-  if (requested !== undefined && tabIdHasHistory(id)) throw new Error(`tab id was used before and still has history: ${id}`);
+  if (tabIdHasHistory(id)) throw new Error(`tab id was used before and still has history: ${id}`);
   return id;
 }

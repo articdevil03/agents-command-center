@@ -131,7 +131,7 @@
 
     const defaultFolder = requireElement("#defaultProjectFolder");
     defaultFolder.value = `${folder}\\missing-folder`;
-    await serverAction({ name: "Default folder refusal", section: "folders", selector: '#s-folders [data-setting-action="folder-save"]', type: "setDefaultProjectFolder", fields: { folder: `${folder}\\missing-folder` }, message: "Default project folder folder does not exist" });
+    await serverAction({ name: "Default folder refusal", section: "folders", selector: '#s-folders [data-setting-action="folder-save"]', type: "setDefaultProjectFolder", fields: { folder: `${folder}\\missing-folder` }, message: "Default project folder does not exist" });
     defaultFolder.value = folder;
     await serverAction({ name: "Default folder save", section: "folders", selector: '#s-folders [data-setting-action="folder-save"]', type: "setDefaultProjectFolder", fields: { folder }, result: "done", message: "Done" });
     const browseStart = window.__sent.length;

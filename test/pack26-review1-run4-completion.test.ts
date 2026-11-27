@@ -21,9 +21,13 @@ for (const shipping of [[], ["commit"]] as const) test(`P26R4 completion actual 
   assert.deepEqual(archived.task, { ...previous, stage: "complete" });
   assert.equal(readFileSync(join(f.data, "tasks", "finished", f.tabId, previous.id, "source.json"), "utf8"), original.task);
   assert.equal(archived.executions.length, JSON.parse(original.journal).executions.length);
-  assert.deepEqual(await f.tool("get_fixed_task"), { task: null, executions: [] });
+  const { scratch, ...emptyTask } = await f.tool("get_fixed_task");
+  assert.deepEqual(emptyTask, { task: null, executions: [] });
+  assert.equal(scratch.screenshotPixels, "temporary");
+  assert.ok(scratch.runs.length > 0, "archived scratch receipts remain visible");
+  assert.ok(scratch.runs.every((run: any) => run.taskId === previous.id && run.cleanup?.pending === false), "archived runs have clean cleanup receipts");
   const page = await f.tool("list_task_archives", { kind: "task", cursor: null, limit: 1 });
-  assert.deepEqual(page.items, [{ id: previous.id, kind: "task", scope: previous.plan.scope, completedAt: archived.manifest.completedAt }]);
+  assert.deepEqual(page.items, [{ id: previous.id, kind: "task", scope: previous.plan.scope, completedAt: archived.manifest.completedAt, finishedWithGatesOff: false, discarded: false }]);
   f.ws.message({ type: "getFixedTaskArchive", requestId: "archive-read", tabId: f.tabId, taskId: previous.id });
   const reply = f.ws.messages.find((m: any) => m.requestId === "archive-read");
   assert.equal(reply.type, "fixedTaskArchive"); assert.deepEqual(reply.task, archived.task);
@@ -84,7 +88,7 @@ test("P26R4 an actual held runner overrides contradictory settled task and journ
   // The joined-server VM has its own Error constructor; runLeaderTool keeps
   // its public refusal generic. Inspect the registered handler's real cause.
   await assert.rejects(() => f.specs.find((spec: any) => spec.name === "finish_fixed_task")!.handler({ expected: f.expected(), reason: "Refuse a live runner" }),
-    (error: any) => /Runtime/.test(error.message));
+    (error: any) => error.message === "Finish was refused: a worker run is still running (helper assist). Wait for the worker to end, then try Finish again.");
   f.server.closeRun(result.runId, 1);
 });
 

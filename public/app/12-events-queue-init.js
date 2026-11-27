@@ -3,6 +3,10 @@
   // ---------- events ----------
   function bindEvents() {
     new ResizeObserver(() => { if ($("toast").classList.contains("on")) placeToast(); }).observe($("composer"));
+    // When the box under the chat grows (an Allow/Deny card, a longer draft), a chat that was at its last line stays there instead of being cut mid-line.
+    let viewAtBottom = true;
+    $("view").addEventListener("scroll", () => { const view = $("view"); viewAtBottom = view.scrollHeight - view.scrollTop - view.clientHeight <= 4; }, { passive: true });
+    new ResizeObserver(() => { if (viewAtBottom) $("view").scrollTop = $("view").scrollHeight; }).observe($("view"));
     // A file dropped on the window must never open in place of the app. Nothing here takes a drop today; a future drop zone marks itself data-drop-zone.
     for (const type of ["dragover", "drop"]) document.addEventListener(type, (event) => { if (!event.target.closest?.("[data-drop-zone]")) event.preventDefault(); });
     $("pmore").addEventListener("click", (event) => togglePopover($("projPop"), event.currentTarget, () => renderProjectPopover(event.currentTarget)));
@@ -46,8 +50,10 @@
     $("pBrowse").addEventListener("click", () => pickFolder((folder) => updateFolderDisplay("project", folder)));
     $("createTab").addEventListener("click", createTab);
     $("createProj").addEventListener("click", createProject);
-    $("tName").addEventListener("input", () => { if (!$("tName").value.trim()) $("tFolderWarn").hidden = Boolean(selectedTabFolder); });
-    $("pName").addEventListener("input", () => { $("npStat").classList.remove("bad"); updateProjectSubmit(); });
+    $("tName").addEventListener("input", () => { if (!$("tName").value.trim()) $("tFolderWarn").hidden = Boolean(selectedTabFolder); showFieldError("tNameErr", $("tName").value.trim() ? nameProblem($("tName").value, currentProject()?.tabs ?? [], "tab") : ""); });
+    $("pName").addEventListener("input", () => { $("npStat").classList.remove("bad"); showFieldError("pNameErr", $("pName").value.trim() ? nameProblem($("pName").value, projects(), "project") : ""); updateProjectSubmit(); });
+    $("renameInput").addEventListener("input", () => showFieldError("renameErr", ""));
+    $("stopReplyBtn").addEventListener("click", stopReply);
     $("runPrompt").addEventListener("input", () => { if (!pendingRun && !runUnknown) $("runStart").disabled = !$("runPrompt").value.trim(); });
     $("runStart").addEventListener("click", startRun);
     $("confirmOk").addEventListener("click", confirmAccepted);
@@ -155,7 +161,8 @@
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         if (currentLayer) { event.preventDefault(); closeLayer(); return; }
-        if (sideOpen && innerWidth < 1280 && $("side").contains(document.activeElement)) { event.preventDefault(); setSideOpen(false); $("sideBtn").focus(); return; }
+        // Below 1280 px Details floats over the chat: it is the topmost panel, so Escape closes it from anywhere on the page.
+        if (sideOpen && innerWidth < 1280 && !event.defaultPrevented) { event.preventDefault(); const had = $("side").contains(document.activeElement); setSideOpen(false); if (had) $("sideBtn").focus(); return; }
       }
       if (event.key !== "Tab" || !currentLayer) return;
       // A modal keeps Tab inside it; a popover opened from inside a modal is the active scope until it closes.
@@ -184,7 +191,7 @@
     $("crew").addEventListener("scroll", () => tip.classList.remove("on"));
     $("ptabs").addEventListener("wheel", (event) => { if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) { $("ptabs").scrollLeft += event.deltaY; event.preventDefault(); } }, { passive: false });
     $("stage").addEventListener("transitionend", (event) => { if (event.target.id === "stage") refreshPopovers(); });
-    window.addEventListener("resize", () => { refreshPopovers(); renderHeader(); });
+    window.addEventListener("resize", () => { refreshPopovers(); renderHeader(); renderTabs(); });
     window.addEventListener("pagehide", () => {
       for (const id of pendingActions.keys()) sendHeld(id, true);
       for (const list of attachmentsByTab.values()) for (const item of list) releaseAttachment(item);
@@ -253,11 +260,9 @@
     if (steer && (tab.pendingApprovals?.length || savePending.has(tabId))) return;
     if (item.items.some((attachment) => attachment.released || attachment.status !== "ready" || !attachment.path)) { showToast("Remove the attachment that could not be loaded and attach it again"); return; }
     const requestId = newChatRequestId();
-    const images = item.items.filter((attachment) => attachment.kind === "image").map((attachment) => attachment.path);
-    const files = item.items.filter((attachment) => attachment.kind === "file").map((attachment) => attachment.path);
     chatRequestsById.set(requestId, { requestId, tabId, text: item.text, items: item.items, sent: true, status: "pending", queueItem: item, steer });
     item.state = "sending"; item.requestId = requestId;
-    const payload = { type: steer ? "steer" : "chat", tabId, text: item.text, requestId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(confirmBusy === true ? { confirmBusy: true } : {}) };
+    const payload = { type: steer ? "steer" : "chat", tabId, text: item.text, requestId, ...attachmentPayload(item.items), ...(confirmBusy === true ? { confirmBusy: true } : {}) };
     if (!send(payload)) { chatRequestsById.delete(requestId); item.state = "waiting"; item.requestId = null; }
     renderQueue();
   }
@@ -277,11 +282,13 @@
     const list = tab && inChat(tab) ? queueFor(tab.id) : [];
     const active = Boolean(tab && replyActive(tab.id));
     const why = !tab ? "" : tab.pendingApprovals?.length ? "Answer the approval first" : savePending.has(tab.id) ? "Save is running" : "";
-    const html = list.map((item) => {
+    let html = list.map((item) => {
       const sending = item.state !== "waiting", blocked = active && why;
       const names = item.items.map((attachment) => esc(attachment.name)).join(", ");
       return `<div class="qitem" data-queue="${esc(item.id)}"><span class="qtext" title="${esc(item.text)}">${esc(item.text)}${names ? `<small>${names}</small>` : ""}</span>${blocked ? `<small class="qwhy">${esc(why)}</small>` : ""}<button type="button" class="btn sm" data-queue-go="${esc(item.id)}"${sending || blocked ? " disabled" : ""}>${active ? "Steer" : "Send"}</button><button type="button" class="qx" data-queue-remove="${esc(item.id)}" aria-label="Remove queued message" title="Remove"${sending ? " disabled" : ""}>${ICONS.x}</button></div>`;
     }).join("");
+    const held = list.length && list.every((item) => item.held);
+    if (html) html = `<p class="qhead">${active ? "Queued: it will be sent when the reply ends. Steer pushes it into the reply now." : held ? "Waiting for you: the reply was stopped, so press Send when you are ready." : "Sending in order."}</p>${html}`;
     box.hidden = !list.length;
     if (box.dataset.html === html) return;
     box.dataset.html = html; box.innerHTML = html;
@@ -316,9 +323,7 @@
       }
       request.items = stillAttached;
       request.sent = true;
-      const images = stillAttached.filter((item) => item.kind === "image").map((item) => item.path);
-      const files = stillAttached.filter((item) => item.kind === "file").map((item) => item.path);
-      const payload = { type: "chat", tabId, text, requestId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(confirmBusy === true ? { confirmBusy: true } : {}) };
+      const payload = { type: "chat", tabId, text, requestId, ...attachmentPayload(stillAttached), ...(confirmBusy === true ? { confirmBusy: true } : {}) };
       if (!send(payload)) { request.sent = false; settleChatRequest(request, false); return; }
     } catch (error) {
       if (pendingChatByTab.get(tabId) === requestId) settleChatRequest(request, false);

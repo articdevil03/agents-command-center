@@ -6,6 +6,8 @@
   const FC = (window.CC_FIXED_CREW = window.CC_FIXED_CREW ?? {});
   const GROUPS = [["Planning", "Leads the work and plans it"], ["Making", "Builds what the plan asks for"], ["Checking", "Reviews and fixes the work"]];
   const SAME_LABEL = { 1: "odd rounds", 2: "even rounds" };
+  const EXTRA_BYTES = 8192;
+  const LONG_TITLE = 60; // characters: about two lines beside the Settings header buttons
 
   FC.createView = (page, store) => {
     const roots = new Map(); // tabId -> its live Settings section
@@ -30,6 +32,29 @@
       const cli = pref.assignment?.cli;
       return pref.source === "auto" && Boolean(cli) && (cli === "opencode" || page.isAcpCli(cli));
     }
+    // Ready means usable (the server's fixedCrew.readiness: assigned, CLI installed, model not known to be incompatible), not merely saved.
+    const readyCount = (tab) => definitions().filter((def) => tab.fixedCrew?.readiness?.[def.slot]?.ready === true).length;
+    function readyLine(ready, total) {
+      if (total && ready === total) return `All ${total} position${total === 1 ? " is" : "s are"} ready`;
+      return `${ready} of ${total} position${total === 1 ? "" : "s"} ${ready === 1 ? "is" : "are"} ready`;
+    }
+    function introText(tab) {
+      const total = definitions().length, ready = readyCount(tab);
+      const lead = total && ready === total ? "Every position has a usable model, and the leader calls the ones a task needs." : `${readyLine(ready, total)}. The leader can only call positions that are ready.`;
+      return `${lead} Choose a model for each, or let Auto assign pick from the AI tools you have. Auto assign keeps the models you chose.`;
+    }
+    const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+    function configuredAdvice(notice) {
+      return notice.basis === "configured" && notice.status !== "unassigned" ? `With the models chosen here, ${lower(notice.message)}` : notice.message;
+    }
+    const PAIRED = { "same-model": "the same model built and reviewed the work", "same-company": "the builder and the reviewer came from the same AI company", "different-company": "a different AI company reviewed the work", unknown: "who built and who reviewed could not be compared" };
+    // What the latest review in this tab actually paired (fixedCrew.actualReviews, basis "actual"): it can differ from the configured models.
+    function actualPairing(tab, slot) {
+      if (tab.fixedCrew.actualReviewsState?.status === "unknown") return `What the last review actually paired is unknown: ${lower(tab.fixedCrew.actualReviewsState.reason ?? "no history")}`;
+      const last = (tab.fixedCrew.actualReviews ?? []).filter((review) => review.basis === "actual" && review.reviewerSlot === slot).at(-1);
+      const status = last?.writers?.find((writer) => writer.status === "same-model")?.status ?? last?.writers?.find((writer) => writer.status === "same-company")?.status ?? last?.writers?.at(-1)?.status;
+      return status && PAIRED[status] ? `In the last task's actual review, ${PAIRED[status]}.` : "";
+    }
     function row(tab, slot) {
       const key = store.keyOf(tab.id, slot);
       return { tabId: tab.id, slot, key, modelKey: `${key}|model`, busy: Boolean(tab.fixedCrew?.busy?.[slot]), saving: store.pending(key), modelSaving: store.pending(`${key}|model`) };
@@ -51,6 +76,8 @@
       const advisorChev = node("span", "fc-advisor-chev"); advisorChev.innerHTML = page.icons.chev ?? "";
       advisor.title = def.slot === "leader" ? "Applies from your next message." : "Applies to the next run. If this position is in an approved task, ask the Planner to update the plan.";
       advisorWrap.append(advisor, advisorChev); controls.append(advisorWrap, chip); main.append(info, controls);
+      const ready = node("p", "fc-note fc-ready"); ready.hidden = true;
+      const actual = node("p", "fc-note fc-actual"); actual.hidden = true;
       const notice = node("p", "fc-note fc-notice"), check = node("p", "fc-note fc-check", "Check that you can use this model."), busy = node("p", "fc-note fc-busy", "Working now. Its model and instructions can change when it finishes.");
       const status = node("p", "fc-status"); status.setAttribute("role", "status"); status.dataset.fcModelStatus = def.slot;
       const toggle = node("button", "fc-more"); toggle.type = "button"; toggle.dataset.fcToggle = def.slot; toggle.dataset.focusKey = `fc-toggle-${def.slot}`;
@@ -65,9 +92,11 @@
       const acts = node("div", "fc-acts"), extraStatus = node("span", "action-status fc-extra-status"); extraStatus.setAttribute("aria-live", "polite"); extraStatus.dataset.fcExtraStatus = def.slot;
       const reset = node("button", "btn sm", "Reset"); reset.type = "button"; reset.dataset.fcReset = def.slot; reset.dataset.focusKey = `fc-reset-${def.slot}`;
       const save = node("button", "btn sm primary", "Save"); save.type = "button"; save.dataset.fcSave = def.slot; save.dataset.focusKey = `fc-save-${def.slot}`;
-      acts.append(extraStatus, reset, save);
+      const bytes = node("small", "fc-bytes"); bytes.id = `${field}-bytes`; textarea.setAttribute("aria-describedby", bytes.id);
+      const limitStatus = node("span", "fc-limit-status"); limitStatus.setAttribute("role", "status");
+      acts.append(bytes, limitStatus, extraStatus, reset, save);
       panel.append(core, name, textarea, acts);
-      el.append(main, notice, check, busy, status, toggle, panel);
+      el.append(main, ready, notice, actual, check, busy, status, toggle, panel);
       return el;
     }
     function buildRoot(tab) {
@@ -75,7 +104,7 @@
       const head = node("h3"); head.append(node("span", "fc-title"));
       const auto = node("button", "btn sm", "Auto assign"); auto.type = "button"; auto.dataset.fcAuto = ""; auto.dataset.focusKey = "fc-auto"; head.append(auto);
       const bulk = node("button", "btn sm", "Use one model for all positions"); bulk.type = "button"; bulk.dataset.fcBulk = ""; bulk.dataset.focusKey = "fc-bulk"; bulk.setAttribute("aria-haspopup", "dialog"); head.insertBefore(bulk, auto);
-      const intro = node("p", "settings-help fc-intro", "Every position is ready, and the leader calls the ones a task needs. Choose a model for each, or let Auto assign pick from the AI tools you have. Auto assign keeps the models you chose.");
+      const intro = node("p", "settings-help fc-intro"); // worded from the usable assignments in update()
       const autoStatus = node("p", "fc-status fc-auto-status"); autoStatus.setAttribute("role", "status");
       const bulkStatus = node("p", "fc-status fc-bulk-status"); bulkStatus.setAttribute("role", "status");
       const notice = node("p", "fc-recovery"); notice.hidden = true;
@@ -114,9 +143,15 @@
       }
       if (chip.disabled && document.activeElement === chip) el.querySelector(".fc-more").focus({ preventScroll: true });
       chip.setAttribute("aria-label", `${label(def)}: ${assignment ? modelText(assignment, tab) : "No model assigned"}. ${assignment ? "Change" : "Choose a model"}`);
+      const readiness = tab.fixedCrew.readiness?.[def.slot], readyNote = el.querySelector(".fc-ready");
+      readyNote.hidden = !(assignment && readiness?.ready === false);
+      readyNote.textContent = readyNote.hidden ? "" : `Not ready: ${readiness.reason ?? "this model cannot be used here"}`;
+      // The same-model advice from the CONFIGURED models (basis "configured"), and what the last task's review ACTUALLY paired (basis "actual").
       const independence = def.reviews ? tab.fixedCrew.notices?.[def.slot] : null;
       const notice = el.querySelector(".fc-notice");
-      notice.hidden = !independence?.message; notice.textContent = independence?.message ?? ""; notice.dataset.status = independence?.status ?? "";
+      notice.hidden = !independence?.message; notice.textContent = independence?.message ? configuredAdvice(independence) : ""; notice.dataset.status = independence?.status ?? "";
+      const actualNote = el.querySelector(".fc-actual"), actualText = def.reviews ? actualPairing(tab, def.slot) : "";
+      actualNote.hidden = !actualText; actualNote.textContent = actualText;
       el.querySelector(".fc-check").hidden = !needsCheck(pref);
       el.querySelector(".fc-busy").hidden = !state.busy;
       el.querySelector(".fc-status").textContent = statusText(store.outcomes.get(state.modelKey), false);
@@ -131,13 +166,23 @@
         textarea.value = extraText;
       }
       const dirty = store.isDirty(state.key);
-      el.querySelector("[data-fc-save]").disabled = !dirty || state.saving || state.busy;
+      // The server's limit is 8192 bytes of UTF-8 (server/fixed-crew/preferences.ts ROLE_EXTRAS_BYTES), counted as bytes, not characters.
+      const used = new TextEncoder().encode(extraText).length, over = used > EXTRA_BYTES, counter = el.querySelector(".fc-bytes");
+      counter.textContent = over ? `${(used - EXTRA_BYTES).toLocaleString()} bytes too long (${used.toLocaleString()} of ${EXTRA_BYTES.toLocaleString()})` : `${used.toLocaleString()} of ${EXTRA_BYTES.toLocaleString()} bytes`;
+      const level = over ? "over" : used > EXTRA_BYTES * 0.9 ? "near" : "";
+      if (counter.dataset.level !== level) el.querySelector(".fc-limit-status").textContent = level === "over" ? "Instructions are over the byte limit." : level === "near" ? "Instructions are near the byte limit." : "";
+      counter.dataset.level = level;
+      el.querySelector("[data-fc-save]").disabled = !dirty || over || state.saving || state.busy;
       el.querySelector("[data-fc-reset]").disabled = (!saved && !dirty) || state.saving || state.busy;
       const extraStatus = el.querySelector(".fc-extra-status"), outcome = store.outcomes.get(state.key);
       extraStatus.textContent = statusText(outcome, dirty); extraStatus.dataset.status = outcome?.status === "refused" || outcome?.status === "failed" ? "failed" : outcome?.status === "saved" && !dirty ? "done" : "";
     }
     function update(root, tab) {
-      root.querySelector(".fc-title").textContent = `Crew and models · ${page.tabLabel(tab.id) || tab.name}`;
+      const title = `Crew and models · ${page.tabLabel(tab.id) || tab.name}`;
+      root.querySelector(".fc-title").textContent = title;
+      // A long project or tab name takes the whole width and the two buttons go under it, instead of a tall narrow column of words beside them.
+      root.querySelector("h3").classList.toggle("fc-long", title.length > LONG_TITLE);
+      root.querySelector(".fc-intro").textContent = introText(tab);
       const unavailable = tab.fixedCrew.unavailable === true, recovery = root.querySelector(".fc-recovery");
       recovery.hidden = !(unavailable || tab.fixedCrew.notice); recovery.textContent = unavailable ? tab.fixedCrew.notice ?? "This crew is unavailable" : tab.fixedCrew.notice ?? "";
       const auto = root.querySelector("[data-fc-auto]"), autoKey = `${store.keyOf(tab.id, "*")}|model`;
@@ -170,9 +215,9 @@
       stage?.classList.toggle("fixed-crew", fixed);
       stage?.classList.toggle("fixed-unavailable", fixed && tab.fixedCrew.unavailable === true);
       if (!fixed) return false;
-      const defs = definitions(), assigned = defs.filter((def) => preference(tab, def.slot).assignment).length;
+      const defs = definitions(), ready = readyCount(tab);
       const rail = node("div", "fc-rail");
-      rail.append(node("b", "", `${defs.length} positions`), node("small", "", `${assigned} of ${defs.length} positions have a model`));
+      rail.append(node("b", "", `${defs.length} position${defs.length === 1 ? "" : "s"}`), node("small", "", readyLine(ready, defs.length)));
       const open = node("button", "btn sm", "Choose models"); open.type = "button"; open.id = "fcRailSettings";
       rail.append(open); box.append(rail);
       return true;

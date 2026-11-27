@@ -1,3 +1,4 @@
+import "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { LoginOutput } from "../server/settings/cli-login-output.ts";

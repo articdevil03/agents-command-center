@@ -16,12 +16,17 @@
     $("confirmPhraseField").hidden = !phrase; $("confirmPhrase").value = ""; $("confirmPhrase").dataset.phrase = phrase;
     $("confirmPhraseLabel").innerHTML = phrase ? `Type <b>${esc(phrase)}</b> to confirm` : "";
     $("confirmErr").textContent = "";
+    $("confirmOk").disabled = Boolean(phrase);
     $("confirmOk").textContent = ok; $("confirmOk").className = `btn ${danger ? "danger" : "primary"}`;
     $("confirmCancel").textContent = cancel;
     openModal("confirmModal", request.opener);
     confirmCallback = request.callback; confirmCancelled = request.onCancel;
     if (phrase) $("confirmPhrase").focus();
   }
+  $("confirmPhrase").addEventListener("input", () => {
+    const input = $("confirmPhrase");
+    $("confirmOk").disabled = Boolean(input.dataset.phrase) && input.value.trimEnd() !== input.dataset.phrase;
+  });
   // Retire before calling user code: callbacks can themselves enqueue another question.
   function confirmationClosed() {
     const cancelled = confirmCancelled;
@@ -57,9 +62,10 @@
   window.addEventListener("blur", () => { confirmationPress = null; confirmationKey = null; });
   function confirmAccepted(event) {
     if (!confirmGestureAllowed(event)) return;
-    const input = $("confirmPhrase"), phrase = input.dataset.phrase;
-    if (phrase && input.value.trim() !== phrase) { $("confirmErr").textContent = "Type the words exactly as shown"; input.focus(); return; }
-    const callback = confirmCallback, typed = input.value.trim();
+    const input = $("confirmPhrase"), phrase = input.dataset.phrase, typed = input.value.trimEnd();
+    // A trailing space (common on phone keyboards) is not a different phrase: the words without it are compared and sent. A leading or inner difference still does not match.
+    if (phrase && typed !== phrase) { $("confirmErr").textContent = "Type the words exactly as shown"; input.focus(); return; }
+    const callback = confirmCallback;
     confirmCallback = null; confirmCancelled = null;
     setLayer($("confirmModal"), false, null, true);
     callback?.(typed);

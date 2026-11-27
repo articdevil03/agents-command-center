@@ -18,7 +18,7 @@
   function statusOf(tab) {
     const lead = leader(tab), phrases = workerPhrases(tab);
     const meanwhile = phrases.length ? `Meanwhile ${joinNames(phrases)}` : "";
-    if (connState === "off") return { tone: "off", text: "Not connected", sub: "Reconnecting. What you change now is not sent" };
+    if (connState === "off") return { tone: "off", text: "Not connected", sub: keyRefused ? $("conn").querySelector("[data-key-refused]")?.textContent ?? "Reopen the current local launch link." : "Reconnecting. What you change now is not sent" };
     const also = tab.pendingApprovals?.length ? "Also waiting on your answer" : meanwhile;
     const uncertain = tabUncertain(tab);
     if (uncertain.length) return { tone: "bad", text: `${seatNameOfKey(uncertain[0].seatKey ?? uncertain[0].seatId)} may still be running: the stop was not confirmed`, sub: "Needs you has Try again and Release" };
@@ -42,8 +42,11 @@
     if (fixed) return fixed;
     // No Leader assignment and nothing more urgent above: say so, never "Ready" (the chat below says the same thing).
     if (tab.fixedCrew && !tab.fixedCrew.unavailable && !tab.fixedCrew.preferences?.leader?.assignment) return { tone: "wait", text: "Leader has no model", sub: "Choose a model for the Leader in Settings" };
+    const leaderReady = tab.fixedCrew?.readiness?.[lead?.slot ?? "leader"]; // usable, not just saved (Pack B, B8)
+    if (leaderReady?.ready === false) return { tone: "wait", text: `${lead?.name ?? "The leader"} is not ready`, sub: leaderReady.reason ?? "Choose a model it can use in Settings" };
     const stopped = tab.crew.filter((seat) => seat.status === "stopped");
     if (stopped.length) return { tone: "idle", text: `Stopped by you: ${joinNames(stopped.map((seat) => seat.name))}`, sub: (serverState?.launchSafety?.blocked ?? []).some((key) => tabIdOfKey(typeof key === "string" ? key : key?.seatKey ?? key?.seatId) === tab.id) ? "Blocked seats need Allow again before they launch" : "" };
+    if ((tab.leaderContinuations ?? []).some((item) => item.delivery === "no-leader")) return { tone: "idle", text: "Start the Leader session", sub: "Send the Leader a message before continuing" };
     const jobs = jobsOf(tab).length;
     return { tone: "idle", text: "Ready", sub: jobs ? `${lead?.name ?? "The leader"} is free, ${jobs} background job${jobs === 1 ? "" : "s"} running` : `${lead?.name ?? "The leader"} is ready when you are` };
   }

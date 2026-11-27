@@ -43,3 +43,5 @@ config/setups.json
 config/fixed-crew-recovery.json
 # The owner's added CLI start commands, never committed or exported
 config/acp-clis.json
+.codegraph/
+.mcp.json

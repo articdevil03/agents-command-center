@@ -1,16 +1,27 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { appSource, sourceFiles, sourceText, styleSource } from "./source-text.ts";
 import { join, resolve } from "node:path";
-import { validateAssignment } from "../server/fixed-crew/assignment.ts";
 import { fixedProject, fixedTab, fixedWorkspaces, type FixedChoices } from "./fixed-server-fixture.ts";
-import { readWorkspaces, parseAcpStartCommand, validateAcpCli, readAcpClis, writeAcpClis, isAcpKind, isValidModel, isValidEffort, defaultEffort, ACP_MAX_CLIS } from "../server/config.ts";
-import { KNOWN_CLI_NAMES, leaderKindOf, resolveCliOrThrow, resolveCliPath, spawnAcpChild, withResolvedCli } from "../server/leader-common.ts";
-import { createAcpLeader } from "../server/leader-acp.ts";
-import { buildCommand } from "../server/runner.ts";
-import { CLI_IDS } from "../server/settings.ts";
 import { scratch, WORKER_SLOT, ACP_DEFAULT } from "./pack17-acp-helpers.ts";
+
+import { importWithTempDataRoot } from "./temp-root.ts";
+const { modules: loaded } = await importWithTempDataRoot(async () => ({
+  assignments: await import("../server/fixed-crew/assignment.ts"),
+  config: await import("../server/config.ts"),
+  common: await import("../server/leader-common.ts"),
+  acp: await import("../server/leader-acp.ts"),
+  runner: await import("../server/runner.ts"),
+  settings: await import("../server/settings.ts"),
+}));
+const { validateAssignment } = loaded.assignments;
+const { readWorkspaces, parseAcpStartCommand, validateAcpCli, readAcpClis, writeAcpClis, isAcpKind, isValidModel, isValidEffort, defaultEffort, ACP_MAX_CLIS } = loaded.config;
+const { KNOWN_CLI_NAMES, leaderKindOf, resolveCliOrThrow, resolveCliPath, spawnAcpChild, withResolvedCli } = loaded.common;
+const { createAcpLeader } = loaded.acp;
+const { buildCommand } = loaded.runner;
+const { CLI_IDS } = loaded.settings;
 
 // ---------------------------------------------------------------- A: the start command and the saved list
 test("A1: a start command is a program and plain words; anything that needs a shell is refused", () => {
@@ -117,6 +128,16 @@ const ROOT = resolve(".");
 const SCANNED = sourceFiles().filter((file) => (file.startsWith("server/") && file.endsWith(".ts")) || (file.startsWith("public/") && file.endsWith(".js")));
 const DECIDES = /\bcli\b[^;]{0,50}(?:===|!==|==|!=)\s*"(?:claude|codex|opencode)"|"(?:claude|codex|opencode)"\s*(?:===|!==)\s*[A-Za-z_.?]*cli\b|case "(?:claude|codex|opencode)":|"opencode"|leaderKind\s*===\s*"|\bconst isAcp\b|\bisAcp(?:Kind|Cli)?\(|\[\s*(?:kind|cli|[A-Za-z_.?]*\.(?:cli|kind))\s*\]|\bas SeatKind\b|\b(?:kind|leaderKind|[A-Za-z_.?]*\.(?:cli|kind))\s*(?:===|!==)\s*"(?:claude|codex|opencode|gemini)"|"(?:claude|codex|opencode|gemini)"\s*(?:===|!==)\s*(?:kind|leaderKind)\b|\[\s*"(?:claude|codex|opencode)"\s*,\s*"/;
 const VERDICTS: Array<[string, string, string]> = [
+  ["public/first-run/tools.js","// Pack B, B7:","n/a: setup facts document known tools and ACP consent"], ["public/first-run/tools.js","const setupOf = (kind)","works: ACP reads its own setup facts; absent facts fall back to the explicit gate default"], ["server/fixed-crew/assignment.ts","const candidates = firstRun && cli.id","works: first-run OpenCode recommendations prefer defaults; ACP keeps its own default"],
+  ["server/config.ts", "const discovered = cli.id === \"codex\" ?", "works: ACP has no projected OpenCode model facts and keeps unknown capabilities"],
+  ["server/config.ts", ": cli.id === \"opencode\" ? OPENCODE_MODEL_INFO.find", "works: ACP has no OpenCode discovery facts; its own default remains separate"],
+  ["server/fixed-crew/assignment.ts", ": cli.id === \"opencode\" || isAcpCli(cli.id) ? models : [];", "works: ACP retains its default; OpenCode choices retain unknown-capability admission"],
+  ["server/fixed-crew/model-eligibility.ts", "const info = cli === \"opencode\" ?", "works: ACP reads its own model facts when present; missing capabilities stay unknown"],
+  ["server/settings.ts", "[\"opencode\", join(home, \".config\", \"opencode\", \"skills\")]] as const)", "n/a: bounded local skill discovery for built-in Settings tools"],
+  ["server/settings.ts", "this.state.skills[cli].skills = result.skills;", "n/a: actual skill file inventory for built-in Settings tools"],
+  ["server/settings.ts", "this.state.skills[cli].skillState = result.state;", "n/a: known or unknown discovery state for built-in Settings tools"],
+  ["server/settings.ts", "await refreshInventories(cli, this.state.skills[cli]", "n/a: MCP and plugin discovery for built-in Settings tools"],
+  ["server/settings.ts", "if (cli === \"claude\") await refresh(\"plugins\");", "n/a: only Claude offers this plugin discovery command; other inventories stay unknown"],
   ["public/app.js","const remove = [\"opencode\", \"copilot\"].includes(cli)","works: only managed OpenCode and Copilot copies offer removal; other ACP tools remain unchanged"],
   ["public/app.js","if (![\"opencode\", \"copilot\"].includes(cli)","works: removal sends fixed IDs and confirmation only, with retry for partial managed cleanup"],
   ["server/fixed-crew/assignment.ts","const defaults = firstRun && cli.id === \"opencode\"","works: only the first-run OpenCode leader prefers a demonstrated live model; ACP defaults are unchanged"],
@@ -216,6 +237,10 @@ const VERDICTS: Array<[string, string, string]> = [
   ["server/settings.ts", "login(\"opencode auth login\"", "works: OpenCode uses its existing authentication and built-in adapter"],
   ["server/first-run/complete.ts", "const acp = isAcpKind(cli);", "works: first-run ACP picks require live registration, validated command, safe PATH resolution and Full access consent"],
   ["public/fixed-crew/task-view.js", "for (const run of (task.executions ?? []).filter", "n/a: KIND[run.kind] labels interrupted execution types, not CLI kinds; ACP uses the same display"],
+  ["public/fixed-crew/task-view.js", 'const live = runs.find((run) => ["running", "reserved"].includes(run.status) && liveLabels[run.kind]);', "n/a: live task execution labels, independent of CLI"],
+  ["public/fixed-crew/task-view.js", "if (live) return liveLabels[live.kind];", "n/a: live task execution labels, independent of CLI"],
+  ["public/fixed-crew/task-view.js", 'const done = runs.find((run) => run.status === "success" && run.verified && doneLabels[run.kind]);', "n/a: verified task execution labels, independent of CLI"],
+  ["public/fixed-crew/task-view.js", 'if (done) return ["review", "fix"].includes(done.kind)', "n/a: task findings and execution labels, independent of CLI"],
   ["server/fixed-crew/assignment.ts", "if (isAcpCli(cli) &&", "works: saved ACP assignments accept only default model and default effort"],
   ["server/fixed-crew/assignment.ts", "if (isAcpCli(cli.id)) return", "works: the ACP model list contains only default"],
   ["server/fixed-crew/assignment.ts", "const models = cli.models ??", "works: OpenCode uses supplied suggestions; ACP returned its default above"],
@@ -250,10 +275,14 @@ const VERDICTS: Array<[string, string, string]> = [
   ["server/folder-activity.ts", "const dbPath = join(home, \".local\", \"share\", \"opencode\", \"opencode.db\");", "n/a: reads OpenCode's own records; an ACP CLI is seen by the generic file-change watch and by the session id it reports (onSession)"],
   ["server/index.ts", "if (value !== \"claude\" && value !== \"codex\" && value !== \"opencode\" && value !== \"gemini\") throw new Error(\"unknown CLI\");", "n/a: Settings tool actions (install, sign in, MCP) are for the four known CLIs; an ACP CLI is signed in through its own terminal command"],
   ["server/index.ts", "const opensOwnReplies = lead.cli === \"claude\";", "n/a: only the Claude CLI starts a reply by itself; an ACP CLI answers only prompts"],
+  ["server/index.ts", "const enforcedLeader = [\"claude\", \"opencode\"].includes(kind);", "works: wizard facts identify ACP as requiring explicit Crew-only OFF and separate Full access consent"],
+  ["server/leader.ts", "if (crewOnly() && ![\"claude\", \"opencode\"].includes(kind))", "refused: ACP and Codex Leader startup require Crew-only OFF because native shell restrictions are unproven"],
   ["server/index.ts", "if (leaderKind === \"acp\") {", "works: the ACP adapter is started with the CLI's saved start command, a bridge token of its own, and the tab folder"],
   ["server/index.ts", "} else if (leaderKind === \"codex\") {", "works: leaderKindOf picks the adapter; \"acp\" goes to createAcpLeader, an unknown kind throws"],
   ["server/index.ts", "} else if (leaderKind === \"opencode\") {", "works: same dispatch"],
-  ["server/runner.ts", "return { [BRIEF_VAR]: briefPath, ...(run.cli === \"opencode\"", "refused: run commands are for crew seats, and an ACP CLI cannot be one"],
+  ["server/runner.ts", "return { ...(run.scratchTemp ? { TEMP: run.scratchTemp, TMP: run.scratchTemp, TMPDIR: run.scratchTemp } : {}), ...(run.cli === \"claude\" ? {} : { [BRIEF_VAR]: briefPath })", "works: Claude receives stdin; other shell workers receive the brief path environment variable; ACP uses its adapter"],
+  ["server/runner.ts", "proc = spawnFn(resolvedCommand,", "works: Claude receives an input pipe; other shell workers ignore stdin; ACP starts through its adapter"],
+  ["server/runner.ts", "if (run.cli === \"claude\") deliverBrief", "works: only Claude receives the prompt and EOF on stdin; ACP sends through its adapter"],
   ["server/runner.ts", "case \"claude\":", "refused: buildCommand has a default branch that throws for any other kind"],
   ["server/runner.ts", "case \"codex\":", "refused: crew seats only, as above"],
   ["server/runner.ts", "case \"opencode\":", "refused: crew seats only, as above"],
@@ -267,7 +296,6 @@ const VERDICTS: Array<[string, string, string]> = [
   ["server/settings.ts", "export const CLI_IDS: CliId[] = [\"claude\", \"codex\", \"opencode\", \"gemini\"];", "n/a: same; test B1 ties it to the safe-resolution list"],
   ["server/settings.ts", "if (cli === \"claude\") {", "n/a: Settings tools only (each such line)"],
   ["server/settings.ts","if (id === \"opencode\") credentialSource = openCodeCredentialSource(result);","n/a: OpenCode credential source is derived from auth output; ACP registration is separate"],
-  ["server/settings.ts", "this.state.skills.opencode.skills =", "n/a: Settings tools only"],
   ["server/settings.ts", "if (cli === \"codex\") args = [\"mcp\", \"add\"", "n/a: Settings tools only"],
   ["server/settings.ts", "if (cli !== \"claude\" && cli !== \"codex\") throw new SettingsActionError", "n/a: Settings tools only"],
   ["server/settings.ts", "const result = await this.call(cli, [\"mcp\", \"remove\"", "n/a: Settings tools only"],
@@ -306,7 +334,6 @@ const VERDICTS: Array<[string, string, string]> = [
   ["server/index.ts", "return Boolean(lead && isAcpKind(lead.cli));", "works: hasAcpLeader is true only for the leader slot holding an ACP kind"],
   ["server/leader-acp.ts", "export const acpToolStep", "n/a: the adapter's own map from a tool's reported kind to a step label (names a tool kind, not a CLI)"],
   ["server/settings.ts", "this.state.skills[cli].instructionFiles", "n/a: Settings tools only"],
-  ["server/settings.ts", "const inventory = this.state.skills[cli];", "n/a: Settings tools only"],
   ["server/settings.ts", "const target = this.state.skills[cli];", "n/a: Settings tools only"],
   ["server/settings.ts", "export function loginProfile(cli)", "works: the sign-in table is keyed by catalog id; an ACP tool such as Grok has its own managed profile and every tool without one answers the unsupported message"],
   ["public/app.js", "const brand = MODEL_BRAND[cli];", "works: an ACP CLI has no brand; logo() falls back to the first letter of its name on the next line"],

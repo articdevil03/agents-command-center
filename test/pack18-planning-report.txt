@@ -1,0 +1,100 @@
+
+Initial planning uses taskId null and planVersion 0. Existing-task planning must copy the saved taskId and positive planVersion above exactly.
+Required Plan contract:
+plan: object, exact required keys only
+plan.id: string, 1..128 characters, /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/; no Object.prototype own names or Windows device names (con, prn, aux, nul, com0..9, lpt0..9), case insensitive for devices
+plan.scope: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.criteria: array, 1..500 items, unique values
+plan.criteria[]: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.blocks: array, 1..500 items
+plan.blocks[]: object, exact required keys only
+plan.blocks[].id: string, 1..128 characters, /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/; no Object.prototype own names or Windows device names (con, prn, aux, nul, com0..9, lpt0..9), case insensitive for devices
+plan.blocks[].scope: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.blocks[].paths: array, 0..500 items, unique values
+plan.blocks[].paths[]: string, safe relative path, 1..512 characters; slash-separated nonempty components; no . or .. components, trailing dot/space, Windows device component (also before extension), backslash, colon, controls U+0000..001F, < > double quote | ? *
+plan.risk: object, exact required keys only
+plan.risk.level: string enum ["small","standard","high","unknown"]
+plan.risk.reason: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.risk.paths: array, 0..500 items, unique values
+plan.risk.paths[]: string, safe relative path, 1..512 characters; slash-separated nonempty components; no . or .. components, trailing dot/space, Windows device component (also before extension), backslash, colon, controls U+0000..001F, < > double quote | ? *
+plan.risk.verification: array, 0..500 items, unique values
+plan.risk.verification[]: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.visibleWork: boolean (true or false)
+plan.large: boolean (true or false)
+plan.integration: boolean (true or false)
+plan.design: boolean (true or false)
+plan.flagReasons: object, exact required keys only
+plan.flagReasons.visibleWork: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.flagReasons.large: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.flagReasons.integration: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.flagReasons.design: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.paths: array, 1..500 items, unique values
+plan.paths[]: string, safe relative path, 1..512 characters; slash-separated nonempty components; no . or .. components, trailing dot/space, Windows device component (also before extension), backslash, colon, controls U+0000..001F, < > double quote | ? *
+plan.consumers: array, 0..500 items, unique values
+plan.consumers[]: string, safe relative path, 1..512 characters; slash-separated nonempty components; no . or .. components, trailing dot/space, Windows device component (also before extension), backslash, colon, controls U+0000..001F, < > double quote | ? *
+plan.sharedInputs: array, 0..500 items, unique values
+plan.sharedInputs[]: string, safe relative path, 1..512 characters; slash-separated nonempty components; no . or .. components, trailing dot/space, Windows device component (also before extension), backslash, colon, controls U+0000..001F, < > double quote | ? *
+plan.checks: array, 1..500 items, unique values
+plan.checks[]: string, 1..128 characters, /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/; no Object.prototype own names or Windows device names (con, prn, aux, nul, com0..9, lpt0..9), case insensitive for devices
+plan.shipping: array, 0..500 items, unique values
+plan.shipping[]: string enum ["commit","push","publish"]
+plan.reviewReason: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
+plan.blocks[].id: unique across blocks. plan.risk.paths and plan.blocks[].paths: each reference must be declared in plan.paths, plan.consumers or plan.sharedInputs.
+plan.integration: must be true when sharedInputs or consumers are declared
+plan.integration: must be true when blocks own overlapping paths
+plan.integration: must be true for more than five distinct owned paths (plan.paths)
+plan.risk.level: small cannot declare sharedInputs or consumers; reassess as standard, high or unknown
+Explain each flag in flagReasons, including false flags. Checks are ID-shaped names, not shell commands. Checks are runnable verification checks that run BEFORE review, such as tests, syntax, line cap or a browser check. Reviews and the final review are NOT checks; review policy and the review gate control them. Never list a review in checks. Admission supports commit and push only; publish is readable only for historical plans.
+Valid report example (replace the example scope and paths with the actual work):
+{
+  "version": 1,
+  "runId": "<RUN_ID>",
+  "taskId": null,
+  "planVersion": 0,
+  "evidence": [],
+  "plan": {
+    "id": "plan1",
+    "scope": "Contained file change",
+    "criteria": [
+      "Contained file change"
+    ],
+    "blocks": [
+      {
+        "id": "plan1",
+        "scope": "Contained file change",
+        "paths": []
+      }
+    ],
+    "risk": {
+      "level": "small",
+      "reason": "Contained file change",
+      "paths": [],
+      "verification": []
+    },
+    "visibleWork": false,
+    "large": false,
+    "integration": false,
+    "design": false,
+    "flagReasons": {
+      "visibleWork": "Contained file change",
+      "large": "Contained file change",
+      "integration": "Contained file change",
+      "design": "Contained file change"
+    },
+    "paths": [
+      "src/example.ts"
+    ],
+    "consumers": [],
+    "sharedInputs": [],
+    "checks": [
+      "plan1"
+    ],
+    "shipping": [],
+    "reviewReason": "Contained file change"
+  },
+  "findings": [],
+  "resolved": [],
+  "baseFinal": null,
+  "unchanged": [],
+  "decisions": []
+}

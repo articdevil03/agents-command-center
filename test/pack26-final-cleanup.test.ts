@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { importWithTempDataRoot } from "./temp-root.ts";
 
-const FIELDS = ["advisor", "customModel", "efforts", "id", "installed", "label", "models", "readOnlyEnforced"];
+const FIELDS = ["advisor", "customModel", "efforts", "id", "installed", "label", "modelInfo", "models", "readOnlyEnforced"];
 
 test("P26F live CLI capabilities omit crewTools", async () => {
   const { modules: config } = await importWithTempDataRoot(() => import("../server/config.ts"));
@@ -17,7 +17,8 @@ test("P26F live CLI capabilities omit crewTools", async () => {
   assert.deepEqual([by.codex!.advisor, by.codex!.readOnlyEnforced, by.codex!.installed], [false, false, true]);
   assert.match(by.codex!.customModel!, /^\^gpt-/);
   assert.match(by.opencode!.customModel!, /\//);
-  assert.deepEqual(by["acp:custom"], { id: "acp:custom", label: "Custom", advisor: false, readOnlyEnforced: false, customModel: null, installed: true, models: ["default"], efforts: ["default"] });
+  assert.deepEqual(by["acp:custom"], { id: "acp:custom", label: "Custom", advisor: false, readOnlyEnforced: false, customModel: null, installed: true, models: ["default"], efforts: ["default"],
+    modelInfo: [{ value: "default", eligibility: { status: "unknown", reason: "Model capabilities were not fully reported." } }] });
   assert.ok(by.claude!.models!.length > 0 && by.claude!.efforts.length > 0, "models and efforts still come from the option tables");
 });
 
@@ -30,7 +31,7 @@ test("P26F deleted capability and proof tooling stays deleted and unreferenced",
   assert.equal(existsSync(join("test", RETIRED_FIXTURE)), false);
   assert.equal(existsSync(join("scripts", `${RETIRED_PROOF}.mjs`)), false);
   const roots = ["server", "public", "test", "scripts", "electron"];
-  const files: string[] = ["package.json", "README.md", "PROTOCOL.md", "CONTRIBUTING.md"];
+  const files: string[] = ["package.json", "README.md", "PROTOCOL.md", "docs/protocol/fixed-crew-tools.md", "CONTRIBUTING.md"];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
@@ -42,7 +43,11 @@ test("P26F deleted capability and proof tooling stays deleted and unreferenced",
   // This test, its mutation row and that row's test mapping name the retired field on purpose.
   const named = ["pack26-final-cleanup.test.ts", "pack26-final.mjs", "tooling-sweep-proof-final.ts"];
   const hits = files.filter((file) => !named.some((name) => file.endsWith(name))).flatMap((file) => {
-    const text = readFileSync(file, "utf8");
+    let text = readFileSync(file, "utf8");
+    // A4b's local tool allowlist is not the retired CLI capability field.
+    if (file.replaceAll("\\", "/") === "server/leader/crew-policy.ts") text = text
+      .replace("crewTools: readonly string[] = []", "allowedTools: readonly string[] = []")
+      .replace("crewTools.includes(tool)", "allowedTools.includes(tool)");
     return [RETIRED_FIXTURE, RETIRED_PROOF, CAP_FIELD].filter((needle) => text.includes(needle)).map((needle) => `${file}: ${needle}`);
   });
   assert.deepEqual(hits, []);

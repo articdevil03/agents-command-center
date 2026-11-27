@@ -192,8 +192,10 @@ test("A2: no child gets CC_APP_KEY or a stray OpenCode password", () => {
     proc.emit("close", 0);
     assert.equal(Object.hasOwn(common.leaderChildEnv(), "CC_APP_KEY"), false);
     assert.equal(common.leaderChildEnv({ OPENCODE_SERVER_PASSWORD: "own" }).OPENCODE_SERVER_PASSWORD, "own", "the opencode server still gets its own password");
-    assert.equal(Object.hasOwn(leader.buildLeaderOptions({ model: "claude-opus-5-5[1m]", effort: "high" }, "C:/work", null).env, "CC_APP_KEY"), false);
-    assert.equal(Object.hasOwn(leader.buildLeaderOptions({ model: "claude-opus-5-5[1m]", effort: "high" }, "C:/work", null).env, "OPENCODE_SERVER_PASSWORD"), false, "the Claude leader strips the same names as every other leader");
+    const leaderEnv = leader.buildLeaderOptions({ model: "claude-opus-5-5[1m]", effort: "high" }, "C:/work", null).env;
+    assert.ok(leaderEnv, "the Leader explicitly supplies its filtered child environment");
+    assert.equal(Object.hasOwn(leaderEnv, "CC_APP_KEY"), false);
+    assert.equal(Object.hasOwn(leaderEnv, "OPENCODE_SERVER_PASSWORD"), false, "the Claude leader strips the same names as every other leader");
   } finally { delete process.env.CC_APP_KEY; delete process.env.OPENCODE_SERVER_PASSWORD; }
 });
 

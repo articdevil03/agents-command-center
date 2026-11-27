@@ -1,14 +1,15 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { CLI_CATALOG } from "../server/settings/cli-catalog.ts";
 import { catalogProfile, catalogLeaderEligible, assertCatalogLeaderEligible, eligibleAcpClis } from "../server/settings/catalog-acp.ts";
 import { createTabLeader, stopLeaderSession } from "../server/main/leader-session.ts";
 import { fixedCatalogue } from "../server/main/fixed-crew.ts";
 import { scratchDir, setEnv } from "./temp-root.ts";
 import { fakeAcp } from "./pack29-fake-acp.setup.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 
 function fixture(id: string) {
   const ctx = setup(), entry = CLI_CATALOG.find((item) => item.id === id)!, profile = catalogProfile(entry), bin = scratchDir();
@@ -43,6 +44,7 @@ test("all eight untested ACP catalog profiles allow deliberate setup and fake fi
       assert.equal((await fx.dispatch({ cli: fx.kind, acpConsent: true }))?.type, "actionResult", entry.id);
       assert.equal(fx.peer.launches.length, 0, `${entry.id}: setup starts no session`);
       const tab = api.state.workspaces.projects.at(-1)!.tabs[0];
+      disableFixtureCrewOnly(api.state.dataRoot, [tab.id]);
       const leader = createTabLeader(tab.id); leader.send("harmless fake first chat"); await fx.peer.connected();
       assert.deepEqual(fx.peer.launches, [{ program: fx.profile.program, args: fx.profile.args }]);
     } finally { fx.close(); }

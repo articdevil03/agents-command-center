@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as path from "node:path";
@@ -14,8 +15,8 @@ test("a completed leader turn refreshes its tab Changes and Notes snapshot", asy
   server.detailReads.length = 0;
   server.noteReads.length = 0;
   ws.message({ type: "chat", tabId: "alpha-dev", text: "finish and refresh" });
-  await waitFor(() => server.detailReads.includes("C:/work/alpha"), "post-turn tab detail refresh");
-  assert.ok(server.noteReads.includes("C:/work/alpha"), "the handover note is reread with git status");
+  await waitFor(() => server.detailReads.includes(server.fixtureFolders["alpha-dev"]), "post-turn tab detail refresh");
+  assert.ok(server.noteReads.includes(server.fixtureFolders["alpha-dev"]), "the handover note is reread with git status");
   await waitFor(() => notesOf(server, "alpha-dev") === "notes of alpha-dev", "the note read for this tab's id reaches its state").catch(() => {});
   assert.equal(notesOf(server, "alpha-dev"), "notes of alpha-dev", "the note was read with this tab's id");
 });
@@ -27,8 +28,8 @@ test("selecting a tab refreshes that tab's Changes and Notes snapshot", async ()
   server.detailReads.length = 0;
   server.noteReads.length = 0;
   ws.message({ type: "selectTab", tabId: "beta-dev" });
-  await waitFor(() => server.detailReads.includes("C:/work/beta"), "selected-tab git refresh");
-  assert.ok(server.noteReads.includes("C:/work/beta"), "the selected tab handover note is reread");
+  await waitFor(() => server.detailReads.includes(server.fixtureFolders["beta-dev"]), "selected-tab git refresh");
+  assert.ok(server.noteReads.includes(server.fixtureFolders["beta-dev"]), "the selected tab handover note is reread");
   await waitFor(() => notesOf(server, "beta-dev") === "notes of beta-dev", "the note read for this tab's id reaches its state").catch(() => {});
   assert.equal(notesOf(server, "beta-dev"), "notes of beta-dev", "the note was read with this tab's id");
 });
@@ -39,8 +40,8 @@ test("a finished worker refreshes its tab's Changes and Notes snapshot", async (
   server.detailReads.length = 0;
   server.noteReads.length = 0;
   server.closeRun(runId, 0);
-  await waitFor(() => server.detailReads.includes("C:/work/alpha"), "finished-worker git refresh");
-  assert.ok(server.noteReads.includes("C:/work/alpha"), "the finished worker handover note is reread");
+  await waitFor(() => server.detailReads.includes(server.fixtureFolders["alpha-dev"]), "finished-worker git refresh");
+  assert.ok(server.noteReads.includes(server.fixtureFolders["alpha-dev"]), "the finished worker handover note is reread");
   await waitFor(() => notesOf(server, "alpha-dev") === "notes of alpha-dev", "the note read for this tab's id reaches its state").catch(() => {});
   assert.equal(notesOf(server, "alpha-dev"), "notes of alpha-dev", "the note was read with this tab's id");
   server.stopLeaderSession("alpha-dev");
@@ -60,7 +61,7 @@ test("a worker snapshots its tab folder and an idle leader restarts after the fo
   const { runId } = await startHelper(server, "alpha-design", "helper", "design work");
   const run = server.launched[0].run;
   assert.equal(run.runId, runId);
-  assert.equal(run.folder, "C:/work/alpha/design");
+  assert.equal(run.folder, server.fixtureFolders["alpha-design"]);
   assert.equal(ws.messages.find((message: any) => message.type === "runStart" && message.runId === run.runId).folder, run.folder);
   ws.message({ type: "changeFolder", tabId: "alpha-design", folder: "C:/work/new-design" });
   assert.match(ws.messages.at(-1).message, /tab is busy/);
@@ -161,7 +162,7 @@ test("chat, clear, and transcript revisions stay scoped to their tab", async () 
   ws.message({ type: "chat", tabId: "beta-dev", text: "beta" });
   await tick();
   assert.equal(server.leaders.size, 2);
-  assert.deepEqual(server.leaderCreates.map((entry: any) => entry.folder).sort(), ["C:/work/alpha", "C:/work/beta"]);
+  assert.deepEqual(server.leaderCreates.map((entry: any) => entry.folder).sort(), [server.fixtureFolders["alpha-dev"], server.fixtureFolders["beta-dev"]]);
   ws.message({ type: "clear", tabId: "alpha-dev" });
   await server.flush();
   const state = lastState(ws);
@@ -170,8 +171,9 @@ test("chat, clear, and transcript revisions stay scoped to their tab", async () 
   ws.message({ type: "chat", tabId: "alpha-dev", text: "fresh" });
   await tick();
   assert.equal(server.leaderCreates.length, 3, "clear starts a fresh leader on its next chat only");
-  assert.match(server.chats.at(-1).text, /\.command-center[\\/]alpha-dev[\\/]RESUME\.md/);
-  assert.match(server.chats.at(-1).text, /first read the existing handover/);
+  // G3 fix round 2: the Leader is no longer told to open the handover file; with nothing saved it is told so, and no path is named.
+  assert.doesNotMatch(server.chats.at(-1).text, /\.command-center[\\/]alpha-dev[\\/]RESUME\.md/);
+  assert.match(server.chats.at(-1).text, /This tab has no saved handover to read/);
 });
 
 test("Clear Undo restores the exact transcript and revisions and stops a fresh leader", async () => {

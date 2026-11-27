@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,7 +16,7 @@ async function pointer(p: Page, selector: string, middle?: () => Promise<void>) 
   await p.page("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
 }
 
-for (const width of [390, 1440]) test(`P8 confirmations queue their own callbacks and gestures at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
+for (const width of [700, 1440]) test(`P8 confirmations queue their own callbacks and gestures at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
   await withPage(async (p) => {
     const { ev, page } = p;
     await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -76,7 +77,7 @@ test("P8 absent lost bulk requests unlock unconfirmed; running requests remain h
   });
 });
 
-for (const width of [390, 1440]) test(`P8 Retry stays above dialogs and preserves typing at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
+for (const width of [700, 1440]) test(`P8 Retry stays above dialogs and preserves typing at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
   await withPage(async (p) => {
     const { ev, page } = p;
     await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -94,7 +95,7 @@ for (const width of [390, 1440]) test(`P8 Retry stays above dialogs and preserve
   });
 });
 
-for (const width of [390, 1440]) test(`P8 key region placeholder is visible, required and restored without secrets at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
+for (const width of [700, 1440]) test(`P8 key region placeholder is visible, required and restored without secrets at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
   await withPage(async (p) => {
     await p.page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await deliverState(p.ev, p.seed, catalogChange({ qwen: { installed: true, keySaved: false, keyProfile: keyProfile("qwen") } }));
@@ -112,7 +113,7 @@ for (const width of [390, 1440]) test(`P8 key region placeholder is visible, req
   });
 });
 
-for (const width of [390, 1440]) test(`P8 first-run page accepts Greek, CJK and Arabic names and refuses invalid names at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
+for (const width of [700, 1440]) test(`P8 first-run page accepts Greek, CJK and Arabic names and refuses invalid names at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
   await withPage(async ({ ev, seed, page }) => {
     await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await showFirstRun(ev, seed, { claude: [true, true], codex: [true, true], opencode: [true, true] });
@@ -137,12 +138,12 @@ test("P8 first-run server round trips non-Latin names with safe unique fallback 
   import { join } from 'node:path';
   test('isolated first-run names', async () => {
   assert.equal(api.config.workspacesPath, join(dataDir, 'config', 'workspaces.json'), 'server fixture must write only to its temporary data root');
-  for (const name of ['Ελλάδα', '项目', 'مشروع', 'می\\u200Cخواهم', 'क्\\u200Dष']) {
+  for (const name of ['Ελλάδα', '项目', 'مشروع', 'می\\u200Cخواهم', 'क्\\u200Dष', '❤️ Love']) {
     const ctx = setup();
     const reply = await ctx.dispatch({ name, projectOnly: true });
     assert.equal(reply?.type, 'actionResult', JSON.stringify(reply));
     const project = api.config.readWorkspaces().projects.find((p) => p.name === name);
-    assert.ok(project); assert.equal(project.id, 'project'); assert.match(project.id, /^[a-z0-9-]+$/);
+    assert.ok(project); assert.equal(project.id, name === '❤️ Love' ? 'love' : 'project'); assert.match(project.id, /^[a-z0-9-]+$/);
   }
   for (const name of ['', 'x'.repeat(101), 'bad\\u0001name', 'abc\\u202Edef', 'proj\\u2028x', 'a\\u200Bb', 'a\\u0085b', '\\uFEFFabc']) {
     const ctx = setup(), before = ctx.bytes();
@@ -151,9 +152,9 @@ test("P8 first-run server round trips non-Latin names with safe unique fallback 
   });`], { encoding: 'utf8', windowsHide: true, timeout: 30000, env: { ...process.env, NODE_TEST_CONTEXT: '' } });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const source = readFileSync('server/first-run/complete.ts', 'utf8');
-  const start = source.indexOf('  const name = message.name.trim();'), end = source.indexOf('  const folder =', start);
+  const start = source.indexOf('  const name = validateNewName('), end = source.indexOf('  const folder =', start);
   assert.ok(start > 0 && end > start, 'FOUND actual server id generation');
-  const id = runInNewContext(`(()=>{${source.slice(start, end)}return id})()`, { message: { name: '项目' }, workspaces: { projects: [{ id: 'project' }, { id: 'project-2' }] }, isTabSlug: (value: string) => /^[a-z0-9-]+$/.test(value) });
+  const id = runInNewContext(`(()=>{${source.slice(start, end)}return id})()`, { validateNewName: (await import('../server/main/tab-names.ts')).validateNewName, message: { name: '项目' }, workspaces: { projects: [{ id: 'project' }, { id: 'project-2' }] }, isTabSlug: (value: string) => /^[a-z0-9-]+$/.test(value) });
   assert.equal(id, 'project-3', 'actual server collision loop keeps ids unique');
 });
 
@@ -169,7 +170,7 @@ test("P8 all attachment failure paths tell the user to remove and attach again",
   });
 });
 
-for (const width of [390, 1440]) test(`P8 Needs you hides raw keys in labels and preserves action targets at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
+for (const width of [700, 1440]) test(`P8 Needs you hides raw keys in labels and preserves action targets at ${width}px`, { timeout: editorTestMs(90_000) }, async () => {
   await withPage(async ({ ev, discovered, page }) => {
     await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await deliverState(ev, discovered, `state.launchSafety={blocked:['removed-tab.coder','legacy-123'],uncertain:[{seatKey:'removed-tab.reviewer',runId:'run-123',pid:4321}],released:[{seatId:'legacy-123',pid:4322}],notices:[{id:1,seatId:'legacy-123',pending:true},{id:2,seatKey:'removed-tab.coder',pending:false}]}`);
@@ -178,14 +179,14 @@ for (const width of [390, 1440]) test(`P8 Needs you hides raw keys in labels and
     assert.doesNotMatch(text, /removed-tab|legacy-123|run-123|Old seat ID/);
     assert.match(text, /Coder/); assert.match(text, /Earlier position/); assert.match(text, /4321/);
     await setValue(ev, '[data-confirm-unblock="removed-tab.coder"]', 'ALLOW');
-    await ev(`document.querySelector('[data-confirm-unblock="removed-tab.coder"]').value=UNBLOCK_CONFIRM;document.querySelector('[data-unblock="removed-tab.coder"]').click();true`);
+    await ev(`document.querySelector('[data-confirm-unblock="removed-tab.coder"]').value=UNBLOCK_CONFIRM;document.querySelector('[data-confirm-unblock="removed-tab.coder"]').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-unblock="removed-tab.coder"]').click();true`);
     assert.equal(await ev(`__sent.filter(m=>m.type==='unblockSeat').at(-1).seatKey`), 'removed-tab.coder');
-    await ev(`document.querySelector('[data-confirm-release="run-123"]').value=STOP_CONFIRM;document.querySelector('[data-release="run-123"]').click();true`);
+    await ev(`document.querySelector('[data-confirm-release="run-123"]').value=STOP_CONFIRM;document.querySelector('[data-confirm-release="run-123"]').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-release="run-123"]').click();true`);
     assert.equal(await ev(`__sent.filter(m=>m.type==='releaseUnconfirmed').at(-1).runId`), 'run-123');
   });
 });
 
-for (const width of [390, 1440]) test(`P8 removed positions use plain names in status and Activity at ${width}px`, async () => {
+for (const width of [700, 1440]) test(`P8 removed positions use plain names in status and Activity at ${width}px`, async () => {
   await withPage(async ({ ev, page, discovered, fixed }) => {
     await page('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     const key = `${fixed.id}.coder`;

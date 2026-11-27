@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
@@ -56,7 +57,7 @@ for (const kind of ["codex", "opencode"] as const) for (const mode of modes) tes
     const deps = { mode, ask: async () => false, ...(path === undefined ? {} : { vaultPath: () => path }), spawnFn: (command: string, options: any) => { child = spawnFakeLeaderCli(command, { ...options, env: { ...options.env, FAKE_LEADER_LOG: log } }); return child; } };
     const cb = { onDelta() {}, onUsage() {}, onDone() { done++; }, onError(message: string) { errors.push(message); } };
     const seat = { model: "fakeprov/fake-model", effort: "medium" };
-    const leader = kind === "codex" ? createCodexLeader(seat, folder, cb, { ...deps, tools: [] }) : createOpencodeLeader(seat, folder, cb, { ...deps, bridge: { url: `http://127.0.0.1:${(bridge.address() as any).port}/mcp`, token: "fake-token" } });
+    const leader = kind === "codex" ? createCodexLeader(seat, folder, cb, { crewOnly: () => false, ...deps, tools: [] }) : createOpencodeLeader(seat, folder, cb, { crewOnly: () => false, ...deps, bridge: { url: `http://127.0.0.1:${(bridge.address() as any).port}/mcp`, token: "fake-token" } });
     try {
       leader.send("work"); await until(() => done === 1 || errors.length > 0);
       assert.deepEqual(errors, []);
@@ -68,7 +69,7 @@ for (const kind of ["codex", "opencode"] as const) for (const mode of modes) tes
   try {
     const baseline = await capture(), without = await capture(null), withVault = await capture(vault);
     assert.deepEqual(without, baseline, "full no-vault request equality");
-    assert.equal(withVault.length, 2, "FOUND both creation and turn/PATCH");
+    assert.equal(withVault.length, kind === "codex" ? 2 : 3, "FOUND creation, turn policy and explicit mode PATCH");
     if (kind === "codex") {
       const approvalPolicy = mode === "bypass" ? "never" : mode === "ask" ? "untrusted" : "on-request";
       const sandbox = mode === "bypass" ? "danger-full-access" : mode === "plan" ? "read-only" : "workspace-write";

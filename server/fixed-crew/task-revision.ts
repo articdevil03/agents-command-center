@@ -42,6 +42,7 @@ export function fingerprint(root: string, plan: Plan): Revision {
   const changed = () => { throw new Error("Task coverage changed during fingerprint; no partial fingerprint was accepted."); };
   function visit(name: string): void {
     path(name);
+    if (name.split("/").some((part) => part.toLowerCase() === ".command-center-scratch")) return;
     if (entries.has(name)) return;
     if (entries.size >= MAX_FINGERPRINT_ENTRIES) refuseBudget("entries");
     const file = join(base, ...name.split("/"));
@@ -63,6 +64,7 @@ export function fingerprint(root: string, plan: Plan): Revision {
     }
   }
   const coverage = [...plan.paths, ...plan.consumers, ...plan.sharedInputs].sort();
+  if (coverage.some((name) => name.split("/").some((part) => part.toLowerCase() === ".command-center-scratch"))) throw new Error("Managed scratch is outside plan ownership and revision coverage.");
   for (const name of coverage) { path(name); check(join(base, ...name.split("/"))); visit(name); }
   // Complete metadata preflight precedes ALL content reads, including for overlapping coverage.
   const files: Record<string, string> = {};

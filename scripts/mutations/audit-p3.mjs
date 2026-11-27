@@ -1,41 +1,11 @@
 // P3 folder admission, permission, steer delivery and plain failure guards.
 export const auditP3Mutations = [
-  [
-    "audit-p3-accept-command-approval",
-    "server/leader.ts",
-    "return effective !== \"accept\" || !safeLocalTool(tool, input);",
-    "return false;"
-  ],
-  [
-    "audit-p3-callback-approval-call",
-    "server/leader.ts",
-    "(needsNoCard(tool) || await approve(tool, input, context.signal))",
-    "(!needsApproval(tool, input) || await approve(tool, input, context.signal))"
-  ],
-  [
-    "audit-p3-live-tab-mode-accessor",
-    "server/leader.ts",
-    "() => requestedMode) }",
-    "() => mode) }"
-  ],
-  [
-    "audit-p3-local-containment",
-    "server/leader.ts",
-    "isInsideFolder(resolve(tabFolder, path), root)",
-    "true"
-  ],
-  [
-    "audit-p3-glob-containment",
-    "server/leader.ts",
-    "    if (tool === \"Glob\" && (isAbsolute(pattern) || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;",
-    "    // Glob traversal guard removed"
-  ],
-  [
-    "audit-p3-vault-second-root",
-    "server/leader.ts",
-    "[tabFolder, vaultPath].filter",
-    "[tabFolder].filter"
-  ],
+  ["audit-p3-accept-command-approval","server/leader/claude-options.ts","return effective !== \"accept\" || !safeLocalTool(tool, input);","return false;"],
+  ["audit-p3-callback-approval-call","server/leader/claude-options.ts","(needsNoCard(tool) || await approve(tool, input, context.signal))","(!needsApproval(tool, input) || await approve(tool, input, context.signal))"],
+  ["audit-p3-live-tab-mode-accessor","server/leader.ts","() => requestedMode, crewOnly) }","() => mode, crewOnly) }"],
+  ["audit-p3-local-containment","server/leader/claude-options.ts","isInsideFolder(resolve(tabFolder, path), root)","true"],
+  ["audit-p3-glob-containment","server/leader/claude-options.ts","    if (tool === \"Glob\" && (isAbsolute(pattern) || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;","    // Glob traversal guard removed"],
+  ["audit-p3-vault-second-root","server/leader/claude-options.ts","[tabFolder, vaultPath].filter","[tabFolder].filter"],
   [
     "audit-p3-protected-paths",
     "server/main/workspace.ts",
@@ -138,42 +108,12 @@ export const auditP3Mutations = [
     "throw new Error(\"OpenCode could not finish this turn. Try again.\");\n  }\n  if (!text)",
     "throw new Error(text);\n  }\n  if (!text)"
   ],
-  [
-    "audit-p3-harmless-unknown",
-    "server/leader.ts",
-    "if (needsNoCard(tool)) return false;",
-    "if (needsNoCard(tool) || ![\"Read\", \"Glob\", \"Grep\", \"LS\", \"Edit\", \"MultiEdit\", \"Write\", \"NotebookEdit\", \"Bash\", \"PowerShell\", \"ExitPlanMode\", \"EnterPlanMode\"].includes(tool)) return false;"
-  ],
-  [
-    "audit-p3-callback-catch-deny",
-    "server/leader.ts",
-    "} catch { return { behavior: \"deny\", message: USER_DENIED }; }",
-    "} catch { return { behavior: \"allow\", updatedInput: input }; }"
-  ],
-  [
-    "audit-p3-held-plan-after-exit",
-    "server/leader.ts",
-    "const input = event.tool_input as Record<string, unknown>;",
-    "if (holdsPlan() && event.permission_mode !== \"plan\") return {};\n      const input = event.tool_input as Record<string, unknown>;"
-  ],
-  [
-    "audit-p3-live-plan-cli-enforcement",
-    "server/leader.ts",
-    "if (holdsPlan() && event.permission_mode === \"plan\") return {};",
-    "if (false) return {};"
-  ],
-  [
-    "audit-p3-enter-plan-approval",
-    "server/leader.ts",
-    "if (tool === \"AskUserQuestion\") return QUESTION_UNAVAILABLE;",
-    "if (tool === \"AskUserQuestion\" || tool === \"EnterPlanMode\") return QUESTION_UNAVAILABLE;"
-  ],
-  [
-    "audit-p3-observed-mode-setter",
-    "server/leader.ts",
-    "if (event.permission_mode) observeMode(event.permission_mode);",
-    "if (event.permission_mode) observeMode(permissionModeForSdk(effectiveMode()));"
-  ],
+  ["audit-p3-harmless-unknown","server/leader/claude-options.ts","if (needsNoCard(tool)) return false;","if (needsNoCard(tool) || ![\"Read\", \"Glob\", \"Grep\", \"LS\", \"Edit\", \"MultiEdit\", \"Write\", \"NotebookEdit\", \"Bash\", \"PowerShell\", \"ExitPlanMode\", \"EnterPlanMode\"].includes(tool)) return false;"],
+  ["audit-p3-callback-catch-deny","server/leader/claude-options.ts","} catch { return { behavior: \"deny\", message: USER_DENIED }; }","} catch { return { behavior: \"allow\", updatedInput: input }; }"],
+  ["audit-p3-held-plan-after-exit","server/leader/claude-options.ts","const input = event.tool_input as Record<string, unknown>;","if (holdsPlan() && event.permission_mode !== \"plan\") return {};\n      const input = event.tool_input as Record<string, unknown>;"],
+  ["audit-p3-live-plan-cli-enforcement","server/leader/claude-options.ts","if (holdsPlan() && event.permission_mode === \"plan\") return {};","if (false) return {};"],
+  ["audit-p3-enter-plan-approval","server/leader/claude-options.ts","if (tool === \"AskUserQuestion\") return QUESTION_UNAVAILABLE;","if (tool === \"AskUserQuestion\" || tool === \"EnterPlanMode\") return QUESTION_UNAVAILABLE;"],
+  ["audit-p3-observed-mode-setter","server/leader/claude-options.ts","if (event.permission_mode) observeMode(event.permission_mode);","if (event.permission_mode) observeMode(permissionModeForSdk(effectiveMode()));"],
   [
     "audit-p3-shown-live-plan",
     "server/main/broadcast.ts",
@@ -186,96 +126,26 @@ export const auditP3Mutations = [
     "cb.onPermissionMode?.();",
     "void 0;"
   ],
-  [
-    "audit-p3-glob-absolute",
-    "server/leader.ts",
-    "    if (tool === \"Glob\" && (isAbsolute(pattern) || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;",
-    "    if (tool === \"Glob\" && (false || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;"
-  ],
-  [
-    "audit-p3-glob-parent",
-    "server/leader.ts",
-    "    if (tool === \"Glob\" && (isAbsolute(pattern) || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;",
-    "    if (tool === \"Glob\" && (isAbsolute(pattern) || false || expandsOutside(pattern))) return false;"
-  ],
+  ["audit-p3-glob-absolute","server/leader/claude-options.ts","    if (tool === \"Glob\" && (isAbsolute(pattern) || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;","    if (tool === \"Glob\" && (false || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;"],
+  ["audit-p3-glob-parent","server/leader/claude-options.ts","    if (tool === \"Glob\" && (isAbsolute(pattern) || pattern.split(/[\\\\/]/).includes(\"..\") || expandsOutside(pattern))) return false;","    if (tool === \"Glob\" && (isAbsolute(pattern) || false || expandsOutside(pattern))) return false;"],
   [
     "audit-p3-page-mode-broadcast",
     "server/main/leader-session.ts",
     "onPermissionMode: () => { if (current()) broadcast(stateMessage()); },",
     "onPermissionMode: () => {},"
   ],
-  [
-    "audit-p3-plan-hook-tool-boundary",
-    "server/leader.ts",
-    "      if (holdsPlan() && ![\"Edit\", \"MultiEdit\", \"Write\", \"NotebookEdit\", \"Bash\", \"PowerShell\"].includes(event.tool_name)) return {};",
-    ""
-  ],
-  [
-    "audit-p3-expands-tilde-path",
-    "server/leader.ts",
-    "!expandsOutside(value) &&",
-    "true &&"
-  ],
-  [
-    "audit-p3-expands-glob-pattern",
-    "server/leader.ts",
-    "|| expandsOutside(pattern)",
-    ""
-  ],
-  [
-    "audit-p3-expands-tilde-regex",
-    "server/leader.ts",
-    "/^~/.test(text)",
-    "false"
-  ],
-  [
-    "audit-p3-expands-env-regex",
-    "server/leader.ts",
-    "/[%$]/.test(",
-    "false && /[%$]/.test("
-  ],
-  [
-    "audit-p3-callback-crew-tools",
-    "server/leader.ts",
-    "harmless.has(tool) || (tools?.allowedTools.includes(tool) ?? false);",
-    "harmless.has(tool);"
-  ],
-  [
-    "audit-p3-harmless-list-emptied",
-    "server/leader.ts",
-    "const harmless = new Set([\"TodoWrite\", \"Task\", \"Agent\", \"Skill\", \"ToolSearch\", \"TaskCreate\", \"TaskUpdate\", \"TaskGet\", \"TaskList\", \"TaskOutput\", \"TodoRead\", \"KillShell\", \"ListMcpResources\"]);",
-    "const harmless = new Set<string>([]);"
-  ],
-  [
-    "audit-p3-harmless-mcp-kill",
-    "server/leader.ts",
-    ", \"KillShell\", \"ListMcpResources\"]);",
-    "]);"
-  ],
-  [
-    "audit-p3-hook-needs-approval-call",
-    "server/leader.ts",
-    "if (!needsApproval(event.tool_name, input) && !(",
-    "if (true && !("
-  ],
-  [
-    "audit-p3-hook-always-asks",
-    "server/leader.ts",
-    "if (!needsApproval(event.tool_name, input) && !(",
-    "if (false && !("
-  ],
-  [
-    "audit-p3-hook-question-refusal",
-    "server/leader.ts",
-    "      if (denied) return { hookSpecificOutput: { hookEventName: \"PreToolUse\", permissionDecision: \"deny\", permissionDecisionReason: denied } };",
-    "      void denied;"
-  ],
-  [
-    "audit-p3-callback-question-refusal",
-    "server/leader.ts",
-    "        if (denied) return { behavior: \"deny\", message: denied };",
-    "        void denied;"
-  ],
+  ["audit-p3-plan-hook-tool-boundary","server/leader/claude-options.ts","      if (holdsPlan() && ![\"Edit\", \"MultiEdit\", \"Write\", \"NotebookEdit\", \"Bash\", \"PowerShell\"].includes(event.tool_name)) return {};",""],
+  ["audit-p3-expands-tilde-path","server/leader/claude-options.ts","!expandsOutside(value) &&","true &&"],
+  ["audit-p3-expands-glob-pattern","server/leader/claude-options.ts","|| expandsOutside(pattern)",""],
+  ["audit-p3-expands-tilde-regex","server/leader/claude-options.ts","/^~/.test(text)","false"],
+  ["audit-p3-expands-env-regex","server/leader/claude-options.ts","/[%$]/.test(","false && /[%$]/.test("],
+  ["audit-p3-callback-crew-tools","server/leader/claude-options.ts","harmless.has(tool) || (tools?.allowedTools.includes(tool) ?? false);","harmless.has(tool);"],
+  ["audit-p3-harmless-list-emptied","server/leader/claude-options.ts","const harmless = new Set([\"TodoWrite\", \"Task\", \"Agent\", \"Skill\", \"ToolSearch\", \"TaskCreate\", \"TaskUpdate\", \"TaskGet\", \"TaskList\", \"TaskOutput\", \"TodoRead\", \"KillShell\", \"ListMcpResources\"]);","const harmless = new Set<string>([]);"],
+  ["audit-p3-harmless-mcp-kill","server/leader/claude-options.ts",", \"KillShell\", \"ListMcpResources\"]);","]);"],
+  ["audit-p3-hook-needs-approval-call","server/leader/claude-options.ts","if (!needsApproval(event.tool_name, input) && !(","if (true && !("],
+  ["audit-p3-hook-always-asks","server/leader/claude-options.ts","if (!needsApproval(event.tool_name, input) && !(","if (false && !("],
+  ["audit-p3-hook-question-refusal","server/leader/claude-options.ts","      if (denied) return { hookSpecificOutput: { hookEventName: \"PreToolUse\", permissionDecision: \"deny\", permissionDecisionReason: denied } };","      void denied;"],
+  ["audit-p3-callback-question-refusal","server/leader/claude-options.ts","        if (denied) return { behavior: \"deny\", message: denied };","        void denied;"],
   [
     "audit-p3-folder-drive-root",
     "server/main/workspace.ts",
@@ -378,30 +248,10 @@ export const auditP3Mutations = [
     "    resolveCliOrThrow(checked.program, process.env, [process.cwd(), folder]);",
     "    // program guard removed"
   ],
-  [
-    "audit-p3-leading-space-tilde",
-    "server/leader.ts",
-    "const text = value.trim();",
-    "const text = value;"
-  ],
-  [
-    "audit-p3-absolute-project-env-prefix",
-    "server/leader.ts",
-    "relative(root, resolve(text)) : text",
-    "text : text"
-  ],
-  [
-    "audit-p3-relative-env-path",
-    "server/leader.ts",
-    "relative(root, resolve(text)) : text",
-    "relative(root, resolve(text)) : \"\""
-  ],
-  [
-    "audit-p3-mcp-resource-needs-card",
-    "server/leader.ts",
-    "\"KillShell\", \"ListMcpResources\"]);",
-    "\"KillShell\", \"ListMcpResources\", \"ReadMcpResource\"]);"
-  ],
+  ["audit-p3-leading-space-tilde","server/leader/claude-options.ts","const text = value.trim();","const text = value;"],
+  ["audit-p3-absolute-project-env-prefix","server/leader/claude-options.ts","relative(root, resolve(text)) : text","text : text"],
+  ["audit-p3-relative-env-path","server/leader/claude-options.ts","relative(root, resolve(text)) : text","relative(root, resolve(text)) : \"\""],
+  ["audit-p3-mcp-resource-needs-card","server/leader/claude-options.ts","\"KillShell\", \"ListMcpResources\"]);","\"KillShell\", \"ListMcpResources\", \"ReadMcpResource\"]);"],
   [
     "audit-p3-codex-status-failed",
     "server/leader-codex.ts",
@@ -468,24 +318,9 @@ export const auditP3Mutations = [
     "vendorRemedy(name, message, error?.code === AUTH_REQUIRED) ?? ",
     ""
   ],
-  [
-    "audit-p3-trim-file-path",
-    "server/leader.ts",
-    "const path = value.trim();",
-    "const path = value;"
-  ],
-  [
-    "audit-p3-trim-glob-pattern",
-    "server/leader.ts",
-    "input.pattern.trim()",
-    "input.pattern"
-  ],
-  [
-    "audit-p3-vault-expansion-root",
-    "server/leader.ts",
-    "allowedRoots.find((root) => isInsideFolder(resolve(text), root))",
-    "[tabFolder].find((root) => isInsideFolder(resolve(text), root))"
-  ],
+  ["audit-p3-trim-file-path","server/leader/claude-options.ts","const path = value.trim();","const path = value;"],
+  ["audit-p3-trim-glob-pattern","server/leader/claude-options.ts","input.pattern.trim()","input.pattern"],
+  ["audit-p3-vault-expansion-root","server/leader/claude-options.ts","allowedRoots.find((root) => isInsideFolder(resolve(text), root))","[tabFolder].find((root) => isInsideFolder(resolve(text), root))"],
   [
     "audit-p3-acp-auth-code-only",
     "server/leader-acp.ts",

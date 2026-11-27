@@ -9,8 +9,6 @@ const root = mkdtempSync(join(tmpdir(), "cc-p3-leader-"));
 const previous = { data: process.env.CC_DATA_DIR, packaged: process.env.CC_TEST_FORCE_PACKAGED };
 process.env.CC_DATA_DIR = root;
 process.env.CC_TEST_FORCE_PACKAGED = "1";
-const { createLeader } = await import("../server/leader.ts");
-const { createOpencodeLeader } = await import("../server/leader-opencode.ts");
 after(() => {
   for (const [key, value] of [["CC_DATA_DIR", previous.data], ["CC_TEST_FORCE_PACKAGED", previous.packaged]]) {
     if (value === undefined) delete process.env[key!]; else process.env[key!] = value;
@@ -25,6 +23,9 @@ after(() => {
   for (const folder of folders.reverse()) { assert.deepEqual(readdirSync(folder), []); rmdirSync(folder); }
 });
 
+const { createLeader } = await import("../server/leader.ts");
+const { createOpencodeLeader } = await import("../server/leader-opencode.ts");
+
 const seat = { model: "fake", effort: "medium" };
 function claude(mode: "ask" | "accept" | "plan" | "bypass", ask: any, onError = (_message: string) => {}) {
   let options: any, release!: () => void, complete!: () => void;
@@ -35,7 +36,8 @@ function claude(mode: "ask" | "accept" | "plan" | "bypass", ask: any, onError = 
     setPermissionMode: async () => {}, setModel: async () => {}, return: async () => { release(); return { done: true }; },
   };
   const leader = createLeader(seat, root, null, { onDelta() {}, onDone() {}, onUsage() {}, onError }, undefined, mode, ask,
-    ((args: any) => { options = args.options; return handle; }) as any);
+    // Approval behavior is tested with Crew-only explicitly OFF, not shell denial.
+    ((args: any) => { options = args.options; return handle; }) as any, undefined, null, () => false);
   return { leader, options, stop: async () => { leader.stop(); release(); await ended; } };
 }
 const event = (tool: string, input = {}, mode = "bypassPermissions") => ({
@@ -116,14 +118,14 @@ test("Ask and held Plan after ExitPlanMode honor approval", async () => {
   }
 });
 
-test("Claude question callback refuses without a card while the Plan hook preserves base behavior", async () => {
+test("Claude question callback and Plan hook refuse with the question remedy without a card", async () => {
   for (const mode of ["ask", "accept", "plan", "bypass"] as const) {
     let asks = 0;
     const h = claude(mode, async () => { asks++; return true; });
     try {
       const result = await hook(h.options, "AskUserQuestion");
-      if (mode === "plan") assert.deepEqual(result, {}, "base Plan hook leaves non-mutating tools to the CLI");
-      else assert.equal(result.hookSpecificOutput?.permissionDecision, "deny");
+      assert.equal(result.hookSpecificOutput?.permissionDecision, "deny");
+      assert.match(result.hookSpecificOutput?.permissionDecisionReason, /Decide yourself/);
       assert.equal((await h.options.canUseTool("AskUserQuestion", {}, {})).behavior, "deny");
       assert.equal(asks, 0);
     } finally { await h.stop(); }
@@ -183,7 +185,7 @@ for (const failure of ["prompt", "permission", "unreadable"]) test(`OpenCode ${f
   const child: any = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: { resume() {} }, exitCode: 0, signalCode: null });
   const h = createOpencodeLeader({ model: "fake/model", effort: "medium" }, root,
     { onDelta() {}, onUsage() {}, onDone() {}, onError(message) { errors.push(message); complete(); } },
-    { mode: "accept", ask: async () => false, bridge: { url: "http://fake", token: "fake-token" }, pickPort: async () => 1234, spawnFn: () => child });
+    { crewOnly: () => false, mode: "accept", ask: async () => false, bridge: { url: "http://fake", token: "fake-token" }, pickPort: async () => 1234, spawnFn: () => child });
   try {
     h.send("test", []);
     await done;

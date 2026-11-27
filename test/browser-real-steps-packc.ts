@@ -11,7 +11,8 @@ import type { BrowserProxy } from "./browser-real-types.ts";
 // The early C2 route (Pack C, tool approvals, R6 and R7, no R1) runs the harness case "c2-through-r7" and expects exactly what that case executes.
 export async function packCWidthAudit(proxy: BrowserProxy, temp: string, folder: string, width: number, early = false) {
   const c2Port = await listen(proxy.proxy);
-  const c2 = await chromeAudit({ port: c2Port, mode: "fake", folder, width, profile: join(temp, `chrome-packc${early ? "-early" : ""}-${width}`), caseName: early ? "c2-through-r7" : "c2", virtualMs: 60_000 });
+  // The 60 s virtual budget cut a full-suite audit off at check 41; the exact full check list still must finish.
+  const c2 = await chromeAudit({ port: c2Port, mode: "fake", folder, width, profile: join(temp, `chrome-packc${early ? "-early" : ""}-${width}`), caseName: early ? "c2-through-r7" : "c2", virtualMs: 180_000 });
   console.log(`Browser Pack C ${width}px audit: ${JSON.stringify(c2)}`);
   assert.equal(c2.failures?.length ?? 0, 0, `Pack C ${width}px call-site mutation detected: ${(c2.failures ?? []).map((item: any) => item.name).join(" | ")}`);
   assert.equal(c2.failure, undefined, `Pack C ${width}px browser audit failed: ${c2.failure ?? JSON.stringify(c2)}`);

@@ -1,9 +1,11 @@
+import { SETTINGS_FILE } from "../data-layout.ts";
 import { CLI_KEY_PROFILES } from "./cli-key-profiles.ts";
 import { CliKeys } from "./cli-key.ts";
 import { IpcCredentialStore } from "./cli-key-store.ts";
 import type { OpenCodeModelRefresh } from "./opencode/models.ts";
 import { createSetupActions } from "./setup-actions.ts";
-import { readdirSync, statSync } from "node:fs";
+import { discoverSkills, inventoryState, refreshInventories } from "./skill-inventory.ts";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { isSafeRequestId } from "../chat-store.ts";
@@ -12,7 +14,7 @@ import { refreshCatalog } from "./cli-auth.ts";
 import { CliLogin, type LoginSend } from "./cli-login.ts";
 import { ACTION_TIMEOUT_MS, CLI_IDS, CLI_TIMEOUT_MS, MCP_NAME, PERMISSION_MODES, PLUGIN_NAME } from "./constants.ts";
 import { applyBounded, LIVE_TIMEOUT, ModeBusyError, serializePermissionMode } from "./permissions.ts";
-import { parseGitHubAuthStatus, parseMcpCommand, parseMcpList, parsePluginList } from "./parse.ts";
+import { parseGitHubAuthStatus, parseMcpCommand } from "./parse.ts";
 import { freshState, persist, readPersisted } from "./store.ts";
 import { canonicalDirectory, checkVaultStatus, readVaultStatus } from "./vault.ts";
 import { BROAD_VAULT_MESSAGE, isBroadVault } from "../vault.ts";
@@ -48,7 +50,7 @@ export class SettingsService {
   private readonly permissionModeTails = new Map<string, Promise<void>>();
 
   constructor(options: SettingsServiceOptions) {
-    this.path = join(resolve(options.dataRoot), "settings.json");
+    this.path = join(resolve(options.dataRoot), SETTINGS_FILE);
     const read = readPersisted(this.path);
     this.saved = read.settings;
     if (read.recovered) this.recoveryNotice = read.notice ?? null;
@@ -62,8 +64,20 @@ export class SettingsService {
   }
 
   setOnChange(onChange: () => void): void { this.onChange = onChange; }
-  snapshot(): SettingsState { return JSON.parse(JSON.stringify(this.state)) as SettingsState; }
+  snapshot(): SettingsState {
+    const snapshot = JSON.parse(JSON.stringify(this.state)) as SettingsState;
+    for (const inventory of Object.values(snapshot.skills)) for (const key of ["skillState", "mcpState", "pluginState"] as const)
+      inventory[key] = inventoryState(inventory[key]);
+    return snapshot;
+  }
   permissionMode(tabId: string): PermissionMode { return this.state.permissionModes[tabId] ?? (this.saved.askUntilChosen ? "ask" : "accept"); }
+  // Setup has no live session. Persist before publishing its new tab, without a Settings broadcast.
+  saveSetupPermissionMode(tabId: string, permissionMode: PermissionMode): void {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tabId) || !PERMISSION_MODES.has(permissionMode)) throw new Error("invalid tab or permission mode");
+    try { this.save({ ...this.saved, permissionModes: { ...this.saved.permissionModes, [tabId]: permissionMode } }); }
+    catch { throw new Error("Could not save the starting permission mode. Setup is still pending; no project was created."); }
+    this.state.permissionModes[tabId] = permissionMode;
+  }
   takeRecoveryNotice(): string | null { const notice = this.recoveryNotice; this.recoveryNotice = null; return notice; }
 
   private home(): string { return this.env.USERPROFILE || this.env.HOME || homedir(); }
@@ -96,11 +110,6 @@ export class SettingsService {
     catch { return { code: -1, stdout: "", stderr: "command failed" }; }
   }
 
-  private skillNames(directory: string): string[] {
-    try { return readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).filter((name) => /^[A-Za-z0-9_.-]{1,128}$/.test(name)).sort(); }
-    catch { return []; }
-  }
-
   refreshProjectInstructions(folder: string | null): void {
     const home = this.home();
     const definitions: Record<CliId, Array<[string, "global" | "project"]>> = {
@@ -118,26 +127,16 @@ export class SettingsService {
 
   private refreshLocalSkills(): void {
     const home = this.home();
-    this.state.skills.claude.skills = this.skillNames(join(home, ".claude", "skills"));
-    this.state.skills.codex.skills = this.skillNames(join(home, ".codex", "skills"));
-    this.state.skills.opencode.skills = this.skillNames(join(home, ".config", "opencode", "skills"));
+    for (const [cli, folder] of [["claude", join(home, ".claude", "skills")], ["codex", join(home, ".codex", "skills")],
+      ["opencode", join(home, ".config", "opencode", "skills")]] as const) {
+      const result = discoverSkills(folder);
+      this.state.skills[cli].skills = result.skills;
+      this.state.skills[cli].skillState = result.state;
+    }
   }
 
   async refreshCliInventory(cli: CliId): Promise<void> {
-    const inventory = this.state.skills[cli];
-    if (cli === "gemini") {
-      inventory.skills = []; inventory.mcpServers = []; inventory.plugins = [];
-      delete inventory.inventoryError;
-      return;
-    }
-    const mcp = await this.call(cli, ["mcp", "list"]);
-    if (mcp.code === 0) { inventory.mcpServers = parseMcpList(cli, `${mcp.stdout}\n${mcp.stderr}`); delete inventory.inventoryError; }
-    else inventory.inventoryError = "MCP list is unavailable";
-    if (cli === "claude") {
-      const plugins = await this.call(cli, ["plugin", "list"]);
-      if (plugins.code === 0) inventory.plugins = parsePluginList(`${plugins.stdout}\n${plugins.stderr}`);
-      else inventory.inventoryError = [inventory.inventoryError, "plugin list is unavailable"].filter(Boolean).join("; ");
-    } else inventory.plugins = [];
+    await refreshInventories(cli, this.state.skills[cli], (bin, args, options) => this.call(bin, args, options?.timeoutMs));
   }
 
   async refreshAll(folder: string | null): Promise<void> {

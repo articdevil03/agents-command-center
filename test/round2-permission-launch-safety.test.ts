@@ -103,8 +103,8 @@ test("a permission failure saves the partial answer and makes the next leader re
   assert.equal(server.pendingHandoverReads.has("alpha-dev"), true, "the next session is marked to read RESUME.md");
 
   ws.message({ type: "chat", tabId: "alpha-dev", text: "continue" });
-  await waitFor(() => server.chats.some((entry: any) => entry.text.includes("Before replying, first read the existing handover")), "next turn handover read");
-  assert.match(server.chats.findLast((entry: any) => entry.tabId === "alpha-dev").text, /\.command-center[\\/]alpha-dev[\\/]RESUME\.md/);
+  await waitFor(() => server.chats.some((entry: any) => entry.text.includes("This tab has no saved handover to read")), "next turn recovery line (G3 fix round 2: no read instruction)");
+  assert.doesNotMatch(server.chats.findLast((entry: any) => entry.tabId === "alpha-dev").text, /\.command-center[\\/]alpha-dev[\\/]RESUME\.md/);
 });
 
 test("removing a tab during a live permission request deletes its saved mode and blocks a late save", async () => {

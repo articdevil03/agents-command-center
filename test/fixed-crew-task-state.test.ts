@@ -1,3 +1,5 @@
+import "./pack-b-isolation.ts";
+import { passAuditState } from "../server/fixed-crew/task-pass-audit.ts";
 import nodeTest, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./fixed-crew-task-plan.test.ts";
@@ -34,7 +36,9 @@ test("FCT review findings and Planner triage use real setters", (t) => {
   assert.throws(() => f.apply({ type: "triage", decisions: [{ ...decision, reason: "" }] }, f.actors.planner), /text/);
   assert.throws(() => f.apply({ type: "triage", decisions: [decision] }, f.actors.owner), /actor/);
   assert.doesNotThrow(() => f.apply({ type: "triage", decisions: [decision] }, f.actors.planner));
-  assert.equal(f.get().triage.finding1.outcome, "PASS"); f.run("commit");
+  assert.equal(f.get().triage.finding1.outcome, "PASS");
+  f.apply({ type: "passAudit", digest: passAuditState(f.get()).digest, fixIds: [] }, f.actors.owner);
+  f.run("commit");
 });
 test("FCT rejects browser-style evidence and wrong server identities", (t) => {
   const f = fixture(t); f.approve(); const run = f.action("build"); f.apply({ type: "start", executionId: run });
@@ -63,7 +67,7 @@ nodeTest("FCT browser dispatch limits authority and broadcasts only compact task
     const catalogTools = Object.fromEntries(CLI_CATALOG.map(({ id }) => [id, {
       installed: null, version: null, signedIn: null, registered: false, leaderEligible: false, connection: "unknown",
     }]));
-    state.setSettingsService({ state: { tools: { claude: {}, codex: {}, opencode: {} }, catalogTools, permissionActions: {}, uploads: {}, vault: { path: null, status: "disconnected" } }, installer: { busy: false }, login: { busy: false }, models: { busy: false }, snapshot: () => ({}), permissionMode: () => "ask" });
+    state.setSettingsService({ state: { tools: { claude: {}, codex: {}, opencode: {} }, catalogTools, permissionActions: {}, uploads: {}, vault: { path: null, status: "disconnected" } }, installer: { busy: false }, login: { busy: false }, models: { busy: false }, snapshot: () => ({ tools: { claude: {}, codex: {}, opencode: {} } }), permissionMode: () => "ask" });
     state.setFolderActivity({ beginOwn: () => 0, endOwn() {}, watchFolders() {} } as any);
     // Keep the permission/dispatch test at its transport boundary, without a vendor start.
     state.leaders.set("tab1", { isDead: () => false, send() {}, stop() {} } as any);
@@ -71,9 +75,10 @@ nodeTest("FCT browser dispatch limits authority and broadcasts only compact task
     state.fixedLeaderSettings.set("tab1", sessions.fixedLeaderSignature("tab1"));
     const replies: any[] = [], socket = { send: (raw: string) => replies.push(JSON.parse(raw)) };
     const dispatch = (type: string, extra: Record<string, unknown> = {}) => {
-      messages.handleMessage(socket, JSON.stringify({ type, requestId: `browser${replies.length}`, tabId: "tab1", ...extra })); return replies.at(-1);
+      const done = messages.handleMessage(socket, JSON.stringify({ type, requestId: `browser${replies.length}`, tabId: "tab1", ...extra }));
+      return type === "getFixedTask" ? Promise.resolve(done).then(() => replies.at(-1)) : replies.at(-1);
     };
-    const detail = dispatch("getFixedTask"); assert.equal(detail.type, "fixedTask"); assert.equal(detail.task.id, f.get().id); assert.equal(detail.tabId, "tab1");
+    const detail = await dispatch("getFixedTask"); assert.equal(detail.type, "fixedTask"); assert.equal(detail.task.id, f.get().id); assert.equal(detail.tabId, "tab1");
     for (const key of ["actor", "role", "sessionId", "triage", "findings", "leader", "planner", "reviewer"]) assert.equal(dispatch("approveFixedPlan", { taskId: f.get().id, planVersion: 1, recordRevision: f.get().recordRevision, [key]: "forged" }).type, "error", key);
     assert.equal(dispatch("approveFixedPlan").type, "error");
     const expected = { taskId: f.get().id, planVersion: 1, recordRevision: f.get().recordRevision };
@@ -83,7 +88,7 @@ nodeTest("FCT browser dispatch limits authority and broadcasts only compact task
     messages.handleMessage(socket, JSON.stringify(request)); const result = replies.at(-1); assert.equal(result.type, "fixedTaskResult"); assert.equal(result.executionAvailable, true);
     messages.handleMessage(socket, JSON.stringify(request)); assert.deepEqual(replies.at(-1), result); assert.equal(f.get().executions.length, 1); assert.equal(f.get().executions[0].status, "reserved");
     const view = broadcast.stateMessage().projects[0].tabs[0];
-    assert.deepEqual(Object.keys(view.fixedTask).sort(), ["detailRevision", "planVersion", "stage", "taskId"]);
+    assert.deepEqual(Object.keys(view.fixedTask).sort(), ["detailRevision", "discardState", "planVersion", "planningPending", "stage", "taskId"]);
     assert.deepEqual(view.crew, []); assert.deepEqual(view.steps, []); assert.equal(view.fixedCrew.plan, undefined);
     assert.doesNotMatch(JSON.stringify(view), /Implement task|Focused check|coordinatorSessions/);
     assert.equal(dispatch("reviewClean").type, "error");

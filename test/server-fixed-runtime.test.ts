@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixedMembers, fixedState } from "../server/fixed-crew/runtime.ts";

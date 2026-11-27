@@ -15,4 +15,8 @@ contextBridge.exposeInMainWorld("cc", {
   // Closing the app asks the page first: it answers "close", "hold" (its warning is showing) or "keep" (Keep open).
   onCloseRequested: (callback) => { ipcRenderer.on("cc:close-requested", () => callback()); },
   answerClose: (answer) => ipcRenderer.invoke("cc:close-answer", answer),
+  // Memory export: true only inside the desktop app (a plain browser has no cc, so the page says export needs the desktop app).
+  // saveMemoryExport({tab} or {all: true}) -> {ok, reason?, name?, canceled?, alreadyOpen?}; the main process does the work and never returns a full path.
+  canSaveMemoryExport: true,
+  saveMemoryExport: (request) => ipcRenderer.invoke("cc:save-memory-export", request),
 });

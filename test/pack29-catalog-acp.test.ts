@@ -1,8 +1,8 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { scratchDir, setEnv } from "./temp-root.ts";
 import { catalogProfile, registerCatalogConnection } from "../server/settings/catalog-acp.ts";
 import { catalogTool } from "../server/settings/cli-catalog-validation.ts";

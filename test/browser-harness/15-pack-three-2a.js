@@ -39,15 +39,16 @@
       const labels = [...document.querySelectorAll("#inboxList [data-release-all]")].map((button) => button.textContent.trim());
       const loneSeatHasNone = !document.querySelector('#inboxList [data-release-ref="rel-3"]');
       const from = window.__sent.length;
-      requireElement('#inboxList [data-confirm-release="rel-1"]').value = "release it";
+      const phrase = requireElement('#inboxList [data-confirm-release="rel-1"]');
+      phrase.value = "release it"; phrase.dispatchEvent(new Event("input", { bubbles: true }));
       requireElement('#inboxList [data-release-all][data-release-ref="rel-1"]').click();
       const wrongSent = sentSince(from, "releaseUnconfirmedSeat").length;
-      const wrongToast = /to release them/.test($("toast").textContent);
-      requireElement('#inboxList [data-confirm-release="rel-1"]').value = STOP_CONFIRM;
+      const wrongPhraseBlocked = requireElement('#inboxList [data-release-all][data-release-ref="rel-1"]').disabled && phrase.parentElement.querySelector(".phrase-state")?.textContent === "Does not match yet";
+      phrase.value = STOP_CONFIRM; phrase.dispatchEvent(new Event("input", { bubbles: true }));
       requireElement('#inboxList [data-release-all][data-release-ref="rel-1"]').click();
       const sent = sentSince(from, "releaseUnconfirmedSeat");
       check("Needs you offers Release all N for a seat with several unconfirmed stops, refuses a wrong phrase, and sends one releaseUnconfirmedSeat with the typed phrase",
-        labels.length === 2 && labels.every((label) => label === `Release all 2 for ${coderName()}`) && loneSeatHasNone && wrongSent === 0 && wrongToast && sent.length === 1 && sent[0].seatId === "alpha-dev.coder" && sent[0].confirm === STOP_CONFIRM, { labels, loneSeatHasNone, wrongSent, wrongToast, sent });
+        labels.length === 2 && labels.every((label) => label === `Release all 2 for ${coderName()}`) && loneSeatHasNone && wrongSent === 0 && wrongPhraseBlocked && sent.length === 1 && sent[0].seatId === "alpha-dev.coder" && sent[0].confirm === STOP_CONFIRM, { labels, loneSeatHasNone, wrongSent, wrongPhraseBlocked, sent });
     });
 
     // A failed Save is a card in Needs you with its own Retry save.

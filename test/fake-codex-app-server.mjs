@@ -1,6 +1,7 @@
 // A fake `codex app-server`: newline-delimited JSON-RPC over stdio. The user message text is a JSON array of steps
 // (see runTurn); plain text just gets a reply. Every message the server sends us is appended to FAKE_LEADER_LOG.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { fixtureOwnerText } from "./crew-only-fixture.ts";
 const log = (entry) => { if (process.env.FAKE_LEADER_LOG) appendFileSync(process.env.FAKE_LEADER_LOG, JSON.stringify({ cli: "codex", ...entry }) + "\n"); };
 // startedAt (about the process's creation time) lets a teardown tell this process from a later one that reused its pid.
 log({ started: true, pid: process.pid, startedAt: Date.now() - Math.round(process.uptime() * 1000) });
@@ -77,8 +78,10 @@ async function runTurn(turnId, params, early = null) {
   const previousTurn = lastTurnId; lastTurnId = turnId;
   // After a CLI switch the first message carries a handover preamble; the steps are the part after it.
   // A job the planner hands the leader carries its steps after "The job:".
-  const text = params.input[0].text.split("Current message:\n").pop().split("The job:\n").pop();
+  const text = fixtureOwnerText(params.input[0].text).split("The job:\n").pop();
   let steps; try { steps = JSON.parse(text); } catch { steps = [{ say: `codex says hi to: ${text.slice(0, 40)}` }]; }
+  const saveRequest = text.startsWith("Save a concise handover") ? text.match(/with requestId ([a-f0-9-]+)\./)?.[1] : null;
+  if (saveRequest && process.env.FAKE_CODEX_IGNORE_SAVE !== "1") steps = [{ tool: "submit_handover", args: { requestId: saveRequest, content: "handover" } }];
   notify("turn/started", { threadId: "thread-1", turn: { id: turnId, status: "inProgress" } });
   const turn = { id: turnId, steers: [], mode: "fold", finished: false };
   activeTurn = turn;
@@ -86,7 +89,8 @@ async function runTurn(turnId, params, early = null) {
   // Messages steered into this turn are answered inside it (plain text gets an echo, a JSON list of steps is played).
   const foldSteers = async () => {
     while (turn.steers.length && !turn.finished) {
-      const steered = turn.steers.shift();
+      // A4b adds the current app policy before a raw steer. Parse the owner's steps after it.
+      const steered = fixtureOwnerText(turn.steers.shift());
       let nested; try { nested = JSON.parse(steered.split("Current message:\n").pop()); } catch { nested = null; }
       if (Array.isArray(nested)) { for (const item of nested) { if (item.sleep) await sleep(item.sleep); if (item.say) delta(item.say); } }
       else delta(`[steer: ${steered.slice(0, 40)}]`);
@@ -175,6 +179,7 @@ async function runTurn(turnId, params, early = null) {
     if (step.status) status = step.status;
     if (step.exit) process.exit(1);
     if (step.exitAfter) setTimeout(() => process.exit(1), step.exitAfter);
+    if (step.exitWhen) setInterval(() => { if (existsSync(step.exitWhen)) process.exit(1); }, 10);
     if (step.hang) await new Promise(() => {});
     await foldSteers();
   }

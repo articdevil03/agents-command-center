@@ -220,7 +220,7 @@ test("O6 fixed Planner receives no bridge credentials; current leader exposes on
   try {
     await f.tool("get_fixed_task"); const bridge = await f.control("leader-bridge");
     const list = await bridgeCall(bridge.url, bridge.token, "tools/list");
-    assert.equal(list.status, 200); assert.deepEqual(list.body.result.tools.map((t: any) => t.name).sort(), ["accept_planner_report", "begin_planning", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "reconcile_task_execution", "request_task_action", "verify_task_evidence"]);
+    assert.equal(list.status, 200); assert.deepEqual(list.body.result.tools.map((t: any) => t.name).sort(), ["accept_planner_report", "begin_planning", "create_task_from_owner_scope", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "propose_memory_change", "propose_work_rule_change", "read_memory", "reconcile_task_execution", "request_task_action", "submit_handover", "verify_task_evidence"]);
     const before = snapshot(f);
     for (const name of ["launch_seat", "advance_step", "report_round", "finish_fix", "wait_for_runs"]) {
       const reply = await f.tool(name); assert.equal(reply.ok, false); assert.match(reply.text, /unknown tool/);

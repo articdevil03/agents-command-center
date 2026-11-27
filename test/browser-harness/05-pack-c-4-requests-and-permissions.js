@@ -58,7 +58,7 @@
     const savedAsk = document.querySelector('[data-permission-mode="ask"]')?.getAttribute("aria-pressed") === "true";
     const modesShown = modeTargets.map((selector) => document.querySelector(selector)?.dataset.permissionMode);
     // The approved copy names this tab's leader, exactly as the mockup's picker does.
-    const expectedPermissions = [["Ask before edits", `${devLeader} asks before changing any file or running a command`], ["Auto-accept edits", "Edits go through, commands still ask"], ["Plan only", "Reads and plans, changes nothing"], ["Bypass permissions", `${devLeader} runs everything without asking. Crew access does not change. Use with care.`]];
+    const expectedPermissions = [["Ask before edits", `${devLeader} asks before changing any file or running a command`], ["Auto-accept edits", "Edits go through, commands still ask"], ["Plan only", "Reads files, searches and writes a plan. File edits and commands are refused, and crew work does not start. Other tools, such as MCP tools, can still run"], ["Bypass permissions", `${devLeader} runs everything without asking. Crew access does not change. Use with care.`]];
     const matchedPermissions = modeTargets.map((selector) => {
       const item = document.querySelector(selector);
       return { label: item?.querySelector(".nm")?.firstChild?.textContent?.trim() ?? "", description: item ? text(".nm small", item) : "" };

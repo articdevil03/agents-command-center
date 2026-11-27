@@ -15,7 +15,8 @@ test("P26R5 list fields", async (t) => {
   assert.notEqual(task.plan.scope, archive.manifest.reason);
   const before = { live: f.disk(), archive: archiveBytes(f) };
   const page = await bothLists(f);
-  assert.deepEqual(page, { items: [{ id: task.id, kind: "task", scope: task.plan.scope, completedAt: archive.manifest.completedAt }], nextCursor: null });
+  assert.deepEqual(page, { items: [{ id: task.id, kind: "task", scope: task.plan.scope, completedAt: archive.manifest.completedAt,
+    finishedWithGatesOff: false, discarded: false }], nextCursor: null });
   assert.deepEqual(await f.tool("get_task_archive", { kind: "task", id: task.id }), archive);
   assert.deepEqual({ live: f.disk(), archive: archiveBytes(f) }, before, "reads preserve every live and archive byte");
   const executions = await f.tool("list_task_archives", { kind: "execution", cursor: null, limit: 50 });
@@ -55,8 +56,8 @@ test("P26R5 list rejects unverified archives", async (t) => {
     }
     restore(); unlinkSync(join(base, "complete.json"));
     assert.deepEqual((await bothLists(f)).items, [], "unfinished receipt-less archive is never advertised");
-    restore(); rewriteArchive(f, id, (_manifest, source) => { source.plan.scope = "s".repeat(8192); });
-    assert.equal((await bothLists(f)).items[0].scope, "s".repeat(8192));
+    restore(); rewriteArchive(f, id, (_manifest, source) => { source.plan.scope = "s".repeat(8192); source.firstScope = "s".repeat(2000); });
+    assert.equal((await bothLists(f)).items[0].scope, "s".repeat(79) + "…", "archive list title is bounded while saved scope stays readable");
   } finally { restore(); }
 });
 

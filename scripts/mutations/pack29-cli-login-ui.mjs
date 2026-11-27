@@ -41,7 +41,7 @@ row("acp-leader-label", acp, 'leaderLabel: tested ? "Tested" as const : "Not tes
 row("acp-facts-tested", acp, 'tested: entry.leader.qualified === true, leaderLabel: entry.leader.qualified === true ? "Tested" : "Not tested yet",', 'tested: true, leaderLabel: "Tested",', leader);
 // Settings offers Connect for an installed ACP catalog tool that is not saved yet, and sends the wizard's own consented message.
 row("settings-connect-unregistered", "public/app/11-settings-render.js", "&& tool.registered !== true;", ";", "pack29-settings-connect-page");
-row("settings-connect-confirm", "public/app/11-settings-render.js", 'payload = { type: "registerCatalogCli", cli, confirm: true };', 'payload = { type: "registerCatalogCli", cli, confirm: false };', "pack29-settings-connect-page");
+row("settings-connect-confirm", "public/app/10a-settings-editors.js", 'payload = { type: "registerCatalogCli", cli, confirm: true };', 'payload = { type: "registerCatalogCli", cli, confirm: false };', "pack29-settings-connect-page");
 row("settings-connected-badge-needs-connect", "public/app/11-settings-render.js", "tool?.signedIn === true && !unsupportedVersion && !needsConnect ?", "tool?.signedIn === true && !unsupportedVersion ?", "pack29-settings-connect-page");
 row("r1-guide-shell", "public/first-run/cli-help.js", "Press Install here to set up this tool. Use Cancel if you need to stop.", "Open PowerShell and paste the install command.", "audit-p6-settings");
 row("r1-settings-shell", "public/app/11-settings-render.js", "Use Cancel to stop, then Check again to refresh.", "Open PowerShell and paste the install command.", "audit-p6-settings");

@@ -1,9 +1,9 @@
+import { api, dataDir, put, setup, startup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { scratchDir, setEnv } from "./temp-root.ts";
-import { api, dataDir, put, setup, startup } from "./pack29-first-run.setup.ts";
 
 const entry = { id: "fake-basic", name: "Fake basic", program: "fake-acp", args: ["--scenario=basic"] };
 const kind = api.config.acpKindOf(entry);

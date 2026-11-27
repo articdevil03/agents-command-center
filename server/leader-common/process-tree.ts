@@ -6,6 +6,7 @@ import { resolveDataRoot } from "../data-root.ts";
 import { writeFileSynced, replaceFile } from "../safe-file.ts";
 import { leaderChildEnv, windowsPowerShellPath, windowsTaskkillPath } from "./cli-path.ts";
 import { sweepOrphanedChildren, type RegistryFile, type SweepResult } from "./orphans.ts";
+import { publishEndReceipt, type RunIdentity } from "./process-receipts.ts";
 import { LIST_TIMEOUT_MS, KILL_TIMEOUT_MS, KILL_CONFIRM_MS } from "./types.ts";
 
 // Same tree kill the runner uses: the shell wrapper's pid is not the real CLI.
@@ -54,7 +55,7 @@ export type ProcessLister = () => Promise<ProcInfo[] | null>;
 export type TreeWatch = { sweep: (endedAt?: number, strict?: boolean) => Promise<number | null>; release: () => void; readonly failed: number };
 export type TreeDeps = { list: ProcessLister; kill: (pid: number) => Promise<boolean>; registryDir?: () => string | null; pollMs?: number; now?: () => number; sweepAtFirstWatch?: boolean };
 // slow: a long-lived process (a leader) that is looked at every SLOW_POLL_MS instead of POLL_MS while no worker run needs the fast poll.
-export type TreeTracker = { watch: (pid: number, startedAt?: number, slow?: boolean) => TreeWatch; flushRegistry: () => void };
+export type TreeTracker = { watch: (pid: number, startedAt?: number, slow?: boolean, run?: RunIdentity) => TreeWatch; flushRegistry: () => void };
 
 const POLL_MS = 5_000;
 const SLOW_POLL_MS = 30_000;
@@ -135,7 +136,7 @@ export function listProcesses(spawnFn: typeof spawn = spawn, timeoutMs = LIST_TI
     });
   });
 }
-function killPid(pid: number): Promise<boolean> {
+export function killPid(pid: number): Promise<boolean> {
   return new Promise((done) => {
     let killer: ChildProcess;
     try { killer = spawn(windowsTaskkillPath(), ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }); } catch { done(false); return; }
@@ -180,7 +181,7 @@ function killWithSeam(pid: number): Promise<boolean> {
   return killPid(pid);
 }
 
-type WatchedRoot = { pid: number; startedAt: number; slow: boolean; endedAt: number | null; rootCreated: number | null; known: Map<number, number> };
+type WatchedRoot = { run?: RunIdentity; pid: number; startedAt: number; slow: boolean; endedAt: number | null; rootCreated: number | null; known: Map<number, number> };
 
 export function createTreeTracker(deps: TreeDeps): TreeTracker {
   const roots = new Set<WatchedRoot>();
@@ -196,9 +197,9 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
     if (!dir) return;
     const file = join(dir, `.children-${process.pid}.json`);
     try {
-      const keep = [...roots].filter((root) => root.known.size > 0 || root.rootCreated !== null);
+      const keep = [...roots].filter((root) => root.run || root.known.size > 0 || root.rootCreated !== null);
       if (!keep.length) { try { unlinkSync(file); } catch { /* none written */ } return; }
-      const body: RegistryFile = { owner: { pid: process.pid, created: ownerCreated }, roots: keep.map((root) => ({ pid: root.pid, rootCreated: root.rootCreated, known: [...root.known] })) };
+      const body: RegistryFile = { owner: { pid: process.pid, created: ownerCreated }, roots: keep.map((root) => ({ pid: root.pid, rootCreated: root.rootCreated, known: [...root.known], ...(root.endedAt === null ? {} : { rootExitedAt: root.endedAt }), ...(root.run ? { run: root.run } : {}) })) };
       // Only the logs folder itself is created, never its parents: a data root that is gone (a test removed it) is not brought back by the exit hook.
       try { mkdirSync(dir); } catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
       const temp = `${file}.tmp`;
@@ -214,7 +215,7 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
     // Once the root's creation time is known only that exact process is the root; a later one with the same pid is somebody else.
     const ours = at !== undefined && (root.rootCreated !== null
       ? at.created === root.rootCreated
-      : at.created >= root.startedAt - BEFORE_SPAWN_MS && at.created <= root.startedAt + AFTER_SPAWN_MS && (root.endedAt === null || at.created <= root.endedAt));
+      : (!root.run || root.endedAt === null) && at.created >= root.startedAt - BEFORE_SPAWN_MS && at.created <= root.startedAt + AFTER_SPAWN_MS && (root.endedAt === null || at.created <= root.endedAt));
     const byParent = new Map<number, ProcInfo[]>();
     for (const proc of list) byParent.set(proc.ppid, [...(byParent.get(proc.ppid) ?? []), proc]);
     const queue: ProcInfo[] = [];
@@ -271,8 +272,8 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
   }
 
   return {
-    watch(pid, startedAt = now(), slow = false) {
-      const root: WatchedRoot = { pid, startedAt, slow, endedAt: null, rootCreated: null, known: new Map() };
+    watch(pid, startedAt = now(), slow = false, run) {
+      const root: WatchedRoot = { ...(run ? { run: structuredClone(run) } : {}), pid, startedAt, slow, endedAt: null, rootCreated: null, known: new Map() };
       let failed = 0;
       let strictSweep: Promise<number | null> | null = null;
       function unreadableOwnedIdentity(list: ProcInfo[]): boolean {
@@ -281,6 +282,7 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
       }
       roots.add(root);
       reschedule();
+      writeRegistry();
       void tick().catch(() => {}); // record the root and its creation time at once, not after the first slow poll
       if (!swept) { swept = true; void sweepOrphanedChildren(deps).catch(() => {}); }
       return {
@@ -301,7 +303,7 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
           const targets = [...root.known].filter(([knownPid, created]) => alive.get(knownPid) === created).map(([knownPid]) => knownPid);
           if (root.rootCreated !== null && alive.get(root.pid) === root.rootCreated) targets.push(root.pid);
           const results = await Promise.all(targets.map((target) => deps.kill(target)));
-          if (strict) {
+          if (strict || root.run) {
             // Accepted taskkill is only a request. Keep every identity until a FRESH list proves absence.
             const after = await deps.list();
             if (!after) { failed = Math.max(1, targets.length); writeRegistry(); return null; }
@@ -312,6 +314,12 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
             if (root.rootCreated !== null && remaining.get(root.pid) === root.rootCreated) survivors.push([root.pid, root.rootCreated]);
             failed = survivors.length;
             if (failed) { writeRegistry(); return null; }
+            if (root.run) {
+              const dir = deps.registryDir?.();
+              if (!dir || root.rootCreated === null && root.endedAt === null) { failed = 1; writeRegistry(); return null; }
+              try { publishEndReceipt(dir, { pid: root.pid, rootCreated: root.rootCreated, known: [...root.known], ...(root.endedAt === null ? {} : { rootExitedAt: root.endedAt }), run: root.run }); }
+              catch { failed = 1; writeRegistry(); return null; }
+            }
             roots.delete(root); reschedule(); writeRegistry();
             return targets.length;
           }
@@ -327,7 +335,7 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
           strictSweep = work().finally(() => { strictSweep = null; });
           return strictSweep;
         },
-        release() { roots.delete(root); reschedule(); writeRegistry(); },
+        release() { if (root.run) return; roots.delete(root); reschedule(); writeRegistry(); },
       };
     },
     // At process exit: a root with remembered leftovers keeps its registry file, so the next start can finish the job with verified pids.
@@ -342,7 +350,7 @@ export function processTree(): TreeTracker {
   return tracker ??= createTreeTracker({ list: listWithSeam, kill: killWithSeam, registryDir: defaultRegistryDir, sweepAtFirstWatch: true });
 }
 export function setProcessTreeForTests(next: TreeTracker | null): void { tracker = next; }
-export function watchProcessTree(pid: number, startedAt = Date.now(), slow = false): TreeWatch { return processTree().watch(pid, startedAt, slow); }
+export function watchProcessTree(pid: number, startedAt = Date.now(), slow = false, run?: RunIdentity): TreeWatch { return processTree().watch(pid, startedAt, slow, run); }
 // For the server start: finish what a crashed server left behind (safe to call more than once).
 export function sweepOrphans(): Promise<SweepResult> {
   return sweepOrphanedChildren({ list: () => listProcesses(), kill: killPid, registryDir: defaultRegistryDir });

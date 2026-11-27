@@ -5,6 +5,15 @@
 (() => {
   "use strict";
   const FC = (window.CC_FIXED_CREW = window.CC_FIXED_CREW ?? {});
+  FC.rulesNode = (task) => {
+    if (!task.rulesSnapshot) return null;
+    const rules = task.rulesSnapshot.rules.filter(rule => rule.enabled);
+    const details = document.createElement("details"), summary = document.createElement("summary"), list = document.createElement("ul");
+    details.className = "fct-rules fct-faint"; details.dataset.fctRules = "";
+    summary.textContent = `Rules this task follows: revision ${task.rulesSnapshot.revision}, ${rules.length} ${rules.length === 1 ? "rule" : "rules"} (changes apply to new tasks)`;
+    for (const rule of rules) { const item = document.createElement("li"); item.textContent = `${rule.title}: ${rule.text}`; list.append(item); }
+    details.append(summary, list); return details;
+  };
   FC.TASK_KIND = { assist: "Assist", rough: "Rough", build: "Build", polish: "Polish", check: "Check", visualCheck: "Visual check", inspect: "Leader inspection", review: "Review", checkpoint: "Checkpoint", fix: "Fix", final: "Final review", commit: "Commit", push: "Push", publish: "Publish", planning: "Planning", triage: "Triage" };
   const SHIPPING = { commit: "Local commit", push: "Push", publish: "Publish" };
   // A task's own run records say success; the execution journal says done. Each keeps its own meaning.
@@ -85,6 +94,11 @@
           const li = node("li"), open = button("", "run fct-arow", { fctArch: "row", fctArchId: archive.id, fctKey: `arch-row-${archive.id}` });
           const label = node("span", "fct-alabel");
           label.append(node("b", "fct-ascope", archive.scope), node("small", "fct-adate", when(archive.completedAt)), node("small", "fct-aid", archive.id));
+          if (archive.finishedWithGatesOff) label.append(node("small", "gate-off", "Finished with gates off"));
+          if (archive.discarded) {
+            const mark = node("small", "gate-off fct-discarded", "Discarded");
+            mark.dataset.fctArchDiscarded = "1"; if (archive.discardReason) mark.title = archive.discardReason; label.append(mark);
+          }
           open.append(label, node("span", "fct-aopen", "Open"));
           li.append(open); ul.append(li);
         }
@@ -175,12 +189,20 @@
       if (a.detailStatus === "loading") { box.append(loading("Opening task...")); return box; }
       if (a.detailStatus === "error") { box.append(failure("Could not open this task.", a.detailError, "task-error")); return box; }
       if (!detail) return box;
-      const { task, manifest, executions } = detail, top = node("dl", "fct-dl fct-atop");
+      const { task, manifest, executions, originalRequest } = detail, top = node("dl", "fct-dl fct-atop");
+      // "Original request" is only what the server extracted from the owner's quoted words; without it the first plan's text is shown honestly as "First plan".
+      const firstPlan = String(task.firstScope ?? task.ownerRequest ?? "").trim();
+      if (originalRequest) row(top, "Original request", originalRequest);
+      else if (firstPlan && firstPlan !== task.plan.scope) row(top, "First plan", firstPlan);
       row(top, "Scope", task.plan.scope);
       row(top, "Finished", when(manifest.completedAt));
       row(top, "Reason", manifest.reason);
+      const audit = FC.passAuditText?.(manifest.passAudit); // Pack B: the recorded PASS audit decision or skip
+      if (audit) row(top, "Passed findings", audit);
       const key = (part) => `${task.id}|${part}`;
-      box.append(top,
+      const skips = window.CC_GATES?.skipsNode(task, page.state, when); // Pack A: "Finished with gates off" and the skipped requirements, as recorded
+      const rules = FC.rulesNode(task);
+      box.append(top, ...(rules ? [rules] : []), ...(skips ? [skips] : []),
         disclosure(a, key("plan"), "Plan", planPart(task)),
         disclosure(a, key("checks"), `Checks · ${(task.checks ?? []).length}`, checksPart(task)),
         disclosure(a, key("reviews"), `Reviews · ${(task.reviews ?? []).length}`, reviewsPart(task)),

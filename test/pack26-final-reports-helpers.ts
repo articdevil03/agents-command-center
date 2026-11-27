@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixedServer, plan } from "./fixed-crew-execution-helpers.ts";
@@ -44,6 +45,7 @@ async function emit(stream, text) {
   const eol = o.crlf ? '\\r\\n' : '\\n';
   let outText = block(json, eol), errText = block(json);
   if (o.variant === 'different') outText = block(JSON.stringify({ ...build(), evidence: [] }));
+  if (o.variant === 'different-stdout') outText = block(json, eol) + block(JSON.stringify({ ...build(), evidence: [] }), eol);
   if (o.variant === 'unfinished') { outText = 'CC_REPORT_BEGIN\\n' + json + '\\n'; errText = ''; }
   if (o.variant === 'nested') { outText = 'CC_REPORT_BEGIN\\nCC_REPORT_BEGIN\\n' + json + '\\nCC_REPORT_END\\n'; errText = ''; }
   if (o.variant === 'malformed') { outText = block(json.slice(0, 40)); errText = ''; }

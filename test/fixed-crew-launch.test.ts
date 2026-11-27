@@ -176,7 +176,7 @@ test("FCX manual Run routes a request through the leader and unassigned position
 test("FCX real leader tools launch the Planner without a bridge and reserve one heavy execution atomically", { timeout: 90_000 }, async () => {
   const f = await fixedServer();
   try {
-    f.worker({ delay: 600 });
+    f.worker({ delay: 5000 }); // long enough that the first worker is still running when the second begin_planning arrives, even on a loaded PC
     const start = await f.tool("begin_planning", { expected: null, brief: "plan" });
     assert.equal(start.ok, true, start.text);
     const second = await f.tool("begin_planning", { expected: null, brief: "another" });

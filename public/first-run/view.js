@@ -1,6 +1,8 @@
 // Command Center setup wizard (Pack 29): shown only while the server says setup is not finished (state.firstRun.required === true).
-// Four steps, one at a time: Welcome, the project folder, a ready AI tool (the leader CLI), Ready. Start sends completeFirstRun and the
-// server re-checks the folder, the name and that the CLI is installed and signed in, so this page never decides readiness alone.
+// Five steps, one at a time: Welcome, the project folder, a ready AI tool (the leader CLI), Work rules (work-rules.js), Ready. The folder is
+// checked early on the server (validateFirstRunFolder; an older answer never overwrites a newer one). Start sends completeFirstRun with the
+// starting permission mode, and the server re-checks the folder, the name and the CLI, so this page never decides readiness alone. The draft
+// is kept in sessionStorage, so a reload keeps it; it is removed once setup is finished.
 // A tool added by its start command (ACP, other-tool.js) can lead too: only when the person picks it and ticks the Full access box, and
 // only then does Start send acpConsent. Install (install.js) runs on the server; while it runs or is stopping the step cannot be left.
 // This file is the controller; the markup is in steps.js, the tool rows in tools.js and other-tool.js. Classic script: the page hands its helpers over
@@ -8,9 +10,10 @@
 "use strict";
 (() => {
   const HELP = window.CC_FIRST_RUN_HELP, UI = window.CC_FIRST_RUN_STEPS, TOOLS = window.CC_FIRST_RUN_TOOLS, OTHER = window.CC_FIRST_RUN_OTHER;
-  const CATALOG = window.CC_FIRST_RUN_CATALOG, INSTALL = window.CC_FIRST_RUN_INSTALL;
+  const CATALOG = window.CC_FIRST_RUN_CATALOG, INSTALL = window.CC_FIRST_RUN_INSTALL, RULES = window.CC_FIRST_RUN_RULES, WR = window.CC_WORK_RULES;
   // Action keys in the page's shared action tracking (sendSettingsAction): the server's actionResult or error for the request id lands there.
-  const KEY = { complete: "first-run-complete", skip: "first-run-skip", refresh: "first-run-refresh" };
+  const KEY = { complete: "first-run-complete", skip: "first-run-skip", refresh: "first-run-refresh", folder: "first-run-folder-check" };
+  const STORE = "cc-first-run-draft", KEPT = ["step", "folder", "name", "nameEdited", "projectOnly", "leader", "rulesChoice", "mode"];
 
   // Display names accept every script; the server derives a separate safe project id.
   const folderName = (folder) => folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
@@ -22,10 +25,14 @@
     if (!HELP || !UI || !TOOLS || !OTHER || !CATALOG || !INSTALL || !login) return null;
     const { STEPS } = UI, LAST = STEPS.length - 1, stepIndex = (id) => STEPS.findIndex((step) => step.id === id);
     // The draft lives in memory only while the screen is open; nothing is saved until Start.
-    const draft = { step: 0, folder: "", name: "", nameEdited: false, projectOnly: true, leader: "", attempt: "", last: "", acpName: "", acpCmd: "", otherOpen: false, consentFor: "", search: "" };
+    const draft = { step: 0, folder: "", name: "", nameEdited: false, projectOnly: true, leader: "", attempt: "", last: "", acpName: "", acpCmd: "", otherOpen: false, consentFor: "", search: "", rulesChoice: "keep", mode: "ask" };
+    try { const kept = JSON.parse(sessionStorage.getItem(STORE) ?? "null"); if (kept && typeof kept === "object") for (const key of KEPT) if (typeof kept[key] === typeof draft[key]) draft[key] = kept[key]; } catch { /* no saved draft */ }
+    if (!UI.MODES.some(([mode]) => mode === draft.mode)) draft.mode = "ask";
+    draft.step = Math.max(0, Math.min(Number.isInteger(draft.step) ? draft.step : 0, UI.STEPS.length - 1));
+    const persist = () => { try { sessionStorage.setItem(STORE, JSON.stringify(Object.fromEntries(KEPT.map((key) => [key, draft[key]])))); } catch { /* storage full or off */ } };
     const openHelp = new Set();
     let root = null, autoChecked = false, wasBusy = false;
-    const drawn = { rows: "", acp: "", providers: "", leader: "", review: "" };
+    const drawn = { rows: "", acp: "", providers: "", leader: "", review: "", crew: "" };
     const canBrowse = () => Boolean(window.cc && typeof window.cc.pickFolder === "function");
     const isShown = () => Boolean(root?.isConnected && !root.hidden && root.querySelector(".frun") && page.state?.firstRun?.required === true);
     const q = (id) => root.querySelector(`#${id}`);
@@ -34,12 +41,35 @@
     const other = OTHER.create(page, { action, running, draft, sentence: TOOLS.sentence, leader: () => tools.leader() });
     const catalog = CATALOG.create(page), install = INSTALL.create(page, { action, running, catalog });
     const tools = TOOLS.create(page, { help: HELP, action, running, refreshKey: KEY.refresh, openHelp, draft, other, catalog, install, login });
+    const rules = RULES?.create(page, { draft, update: () => { if (isShown()) update(); }, updateFooter: () => { if (isShown()) updateFooter(draft.step, busy(), statusLine()); } }) ?? null;
+    // The early folder check: one answer per request id; a reply for an older request is dropped, never shown.
+    const check = { folder: null, requestId: "", status: "", reason: "", advance: false };
+    let checkTimer = 0;
+    function checkFolder(advance = false) {
+      clearTimeout(checkTimer);
+      if (!draft.folder || !isAbsolute(draft.folder)) { Object.assign(check, { folder: draft.folder, requestId: "", status: "", reason: "", advance: false }); return; }
+      const requestId = page.sendSettingsAction(KEY.folder, { type: "validateFirstRunFolder", folder: draft.folder });
+      Object.assign(check, { folder: draft.folder, requestId: requestId ?? "", status: requestId ? "checking" : "bad", reason: requestId ? "" : "Not connected. The folder is checked when Command Center reconnects.", advance });
+    }
+    function laterCheck() { clearTimeout(checkTimer); Object.assign(check, { folder: draft.folder, requestId: "", status: "waiting", advance: false }); checkTimer = setTimeout(() => { checkFolder(); if (isShown()) update(); }, 450); }
+    WR?.listen((message) => {
+      if (message?.type === "state" && message.firstRun?.required === false) { try { sessionStorage.removeItem(STORE); } catch { /* nothing kept */ } return false; }
+      const answer = message?.type === "firstRunFolderValidation" || (message?.type === "error" && message.action === "validateFirstRunFolder");
+      if (!answer) return false;
+      page.retireAction({ requestId: message.requestId, status: "done", message: "" });
+      if (!check.requestId || message.requestId !== check.requestId) return true;
+      const ok = message.type !== "error" && message.ok === true, advance = check.advance && ok;
+      const reason = ok ? "" : TOOLS.sentence(message.reason ?? message.message);
+      Object.assign(check, { requestId: "", status: ok ? "ok" : "bad", reason: reason.charAt(0).toUpperCase() + reason.slice(1), advance: false });
+      if (advance && UI.STEPS[draft.step].id === "folder" && !stepBlocker(draft.step)) goTo(draft.step + 1);
+      return true;
+    });
     // An installation or a sign-in that runs (or may still run) holds the step.
     const held = () => install.locked() || login.busy();
     // An added tool leads only with the Full access box ticked for that very tool (a change of leader clears the tick).
     const addedLeader = () => other.find(tools.leader());
     const consented = () => Boolean(addedLeader()) && draft.consentFor === tools.leader();
-    const attemptKey = () => JSON.stringify([draft.folder, draft.name.trim(), tools.leader(), draft.projectOnly, consented()]);
+    const attemptKey = () => JSON.stringify([draft.folder, draft.name.trim(), tools.leader(), draft.projectOnly, consented(), draft.mode]);
     const busy = () => running(KEY.complete) || running(KEY.skip);
     // A window that comes back to the front checks the tools once: the user may have just installed or signed in to one. Never while
     // an installation runs or is stopping: the server is already checking that tool, and a check must not race its result.
@@ -54,6 +84,8 @@
     function folderBlocker() {
       if (!draft.folder) return canBrowse() ? "Choose a folder to go on." : "Type the folder's path to go on.";
       if (!isAbsolute(draft.folder)) return "Type the full folder path, starting with the drive, like C:\\.";
+      if (check.folder !== draft.folder || ["waiting", "checking"].includes(check.status)) return "Checking the folder…";
+      if (check.status === "bad") return check.reason;
       if (!draft.name.trim()) return "Give the project a name.";
       if (draft.name.trim().length > 100 || /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069\u200B\uFEFF]/u.test(draft.name)) return "Use at most 100 characters without control or invisible formatting characters in the name.";
       if (!/[\p{L}\p{N}]/u.test(draft.name)) return "Use at least one letter or number in the name.";
@@ -61,14 +93,19 @@
     }
     // A running check never blocks a Ready tool: a click back into the window starts one, and must not swallow the click behind it.
     function toolBlocker() {
-      const tool = addedLeader();
-      if (tool) return consented() ? "" : `Tick the Full access box to use ${tool.name}.`;
-      if (tools.leader()) return "";
+      const tool = addedLeader(), lead = tools.leader();
+      if (tool && !consented()) return `Tick the Full access box to use ${tool.name}.`;
+      // Crew only ON and a Leader it cannot hold (Codex, an added tool): never silently go on. The owner picks another tool or switches the gate.
+      if (lead && tools.crewBlocked(lead)) return `${page.cliLabel(lead)} cannot lead while Crew only is ON. Pick another tool, or switch Crew only OFF in Settings.`;
+      if (tool || lead) return "";
       if (other.kinds().length) return "Choose which tool leads.";
       return running(KEY.refresh) ? "Looking for AI tools…" : "Install and sign in to one AI tool, then press Check again.";
     }
-    const blocker = () => folderBlocker() || toolBlocker();
-    const stepBlocker = (index) => lockBlocker() || [() => "", folderBlocker, toolBlocker, blocker][index]();
+    const rulesBlocker = () => rules?.blocker() ?? "";
+    const blocker = () => folderBlocker() || toolBlocker() || rulesBlocker();
+    const BLOCKERS = { welcome: () => "", folder: folderBlocker, tools: toolBlocker, rules: rulesBlocker, ready: blocker };
+    const stepBlocker = (index) => lockBlocker() || BLOCKERS[STEPS[index].id]();
+    const modeLabel = () => UI.MODES.find(([mode]) => mode === draft.mode)?.[1] ?? "Ask before edits";
 
     function statusLine() {
       if (running(KEY.complete)) return { text: "Setting up your project…" };
@@ -78,13 +115,16 @@
       if (result && current && result.status === "failed") return { text: `${draft.last === "skip" ? "Not skipped" : "Not started"}: ${TOOLS.sentence(result.message)}`, bad: true };
       if (result && current && result.status === "unknown") return { text: "The connection dropped before the server answered. Try again.", bad: true };
       const why = blocker();
-      return why ? { text: why } : { text: `Opens ${draft.name.trim()} with ${page.cliLabel(tools.leader())} as the leader${addedLeader() ? ", with Full access" : ""}.` };
+      return why ? { text: why } : { text: `Opens ${draft.name.trim()} with ${page.cliLabel(tools.leader())} as the leader${addedLeader() ? ", with Full access" : `, starting in ${modeLabel()}`}.` };
     }
 
     function mount() {
-      root.innerHTML = UI.skeleton(canBrowse(), HELP, page.esc); drawn.rows = drawn.acp = drawn.providers = drawn.leader = drawn.review = "";
-      q("frunBrowse")?.addEventListener("click", () => page.pickFolder((folder) => { setFolder(folder); update(); q("frunBrowse")?.focus({ preventScroll: true }); }));
-      q("frunFolder")?.addEventListener("input", (event) => { setFolder(event.target.value.trim()); update(); });
+      root.innerHTML = UI.skeleton(canBrowse(), HELP, page.esc); drawn.rows = drawn.acp = drawn.providers = drawn.leader = drawn.review = drawn.crew = "";
+      q("frunBrowse")?.addEventListener("click", () => page.pickFolder((folder) => { setFolder(folder); checkFolder(); update(); q("frunBrowse")?.focus({ preventScroll: true }); }));
+      q("frunFolder")?.addEventListener("input", (event) => { setFolder(event.target.value.trim()); laterCheck(); update(); });
+      root.querySelector(".frun-rchoice").addEventListener("change", (event) => { if (event.target.name === "frunRulesChoice") { draft.rulesChoice = event.target.value === "customize" ? "customize" : "keep"; update(); } });
+      q("frunMode").addEventListener("change", (event) => { if (event.target.name === "frunMode" && UI.MODES.some(([mode]) => mode === event.target.value)) { draft.mode = event.target.value; update(); } });
+      q("frunCrew").addEventListener("click", (event) => { if (event.target.closest?.("[data-frun-gates]")) document.getElementById("setBtn")?.click(); }); // Settings, Gates: the owner's explicit switch
       q("frunName").addEventListener("input", (event) => { draft.name = event.target.value; draft.nameEdited = Boolean(draft.name.trim()); update(); });
       q("frunOnly").addEventListener("change", (event) => { draft.projectOnly = event.target.checked; update(); });
       q("frunCheck").addEventListener("click", () => checkAgain());
@@ -105,6 +145,9 @@
         if (event.target.matches?.("input:not([type=checkbox]):not([type=radio])")) { event.preventDefault(); next(); }
       });
       if (q("frunFolder")) q("frunFolder").value = draft.folder;
+      root.querySelectorAll('input[name="frunRulesChoice"]').forEach((input) => { input.checked = input.value === draft.rulesChoice; });
+      root.querySelectorAll('input[name="frunMode"]').forEach((input) => { input.checked = input.value === draft.mode; });
+      if (draft.folder) checkFolder(); // a reload keeps the folder: it is checked again before Next or Start
       q("frunName").value = draft.name; q("frunOnly").checked = draft.projectOnly; q("frunSearch").value = draft.search; q("frunAcpName").value = draft.acpName; q("frunAcpCmd").value = draft.acpCmd;
     }
     function setFolder(folder) {
@@ -127,7 +170,7 @@
       setText(q("frunNext"), step === 0 ? "Get started" : "Next");
       // Skip works from any step: its progress and a refusal show beside the buttons (the Ready step shows them in its own status line).
       const skipNote = step < LAST && draft.last === "skip" && (running(KEY.skip) || status.bad) ? status.text : "";
-      const why = step < LAST ? stepBlocker(step) : "";
+      const why = stepBlocker(step);
       q("frunNext").disabled = working || Boolean(why); setText(q("frunWhy"), skipNote || why);
       q("frunWhy").classList.toggle("bad", Boolean(skipNote && status.bad));
       q("frunSkip").disabled = working || locked;
@@ -137,6 +180,10 @@
       root.querySelectorAll("[data-step]").forEach((section) => { section.hidden = section.dataset.step !== STEPS[step].id; });
       const path = q("frunPath");
       if (path) { setText(path, draft.folder || "No folder chosen"); path.title = draft.folder || "No folder chosen"; path.dataset.none = String(!draft.folder); }
+      const folderMsg = check.folder !== draft.folder || !draft.folder ? "" : check.status === "ok" ? "Command Center can read and write this folder." : check.status === "bad" ? check.reason : check.status ? "Checking the folder…" : "";
+      setText(q("frunFolderMsg"), folderMsg); q("frunFolderMsg").dataset.state = check.status;
+      rules?.draw(q("frunRules"));
+      setText(q("frunModeNote"), addedLeader() ? "An added tool runs with Full access whatever you choose here. The choice is still saved for the tab." : "You can change this any time from the button under the chat.");
       keepFocus(() => {
         drawIfChanged("rows", q("frunTools"), tools.rowsHtml(draft.search));
         drawIfChanged("acp", q("frunAcpRows"), other.rowsHtml(draft.search));
@@ -149,12 +196,13 @@
       setText(q("frunLive"), tools.liveText());
       if (tools.leaderKey() !== drawn.leader) { q("frunLeader").innerHTML = tools.leaderHtml(); drawn.leader = tools.leaderKey(); }
       if (q("frunUntested")) q("frunUntested").hidden = !tools.untested(tools.leader());
+      drawIfChanged("crew", q("frunCrew"), tools.crewNoteHtml(tools.leader()));
       const added = other.settle();
       other.sync(q, setText);
       // A tool just added: focus moves to its choice, but only from inside the form (or from nowhere), never away from elsewhere.
       const from = document.activeElement;
       if (added && (!from || from === document.body || from.closest?.("#frunOther"))) root.querySelector(`[data-focus-key="frun-leader-${CSS.escape(added)}"]`)?.focus({ preventScroll: false });
-      drawIfChanged("review", q("frunReview"), UI.reviewHtml(page, { folder: draft.folder, name: draft.name, projectOnly: draft.projectOnly, leader: tools.leader(), fullAccess: Boolean(addedLeader()) }));
+      drawIfChanged("review", q("frunReview"), UI.reviewHtml(page, { folder: draft.folder, name: draft.name, projectOnly: draft.projectOnly, leader: tools.leader(), fullAccess: Boolean(addedLeader()), rules: rules?.summary() ?? "" }));
       setText(q("frunSum"), tools.summary());
       const working = busy(), status = statusLine(), startButton = q("frunStart");
       setText(q("frunStatus"), status.text); q("frunStatus").classList.toggle("bad", Boolean(status.bad));
@@ -166,6 +214,7 @@
       // A refusal re-enables Start: give it focus back when it was lost with the busy state.
       if (wasBusy && !working && !startButton.disabled && (!document.activeElement || document.activeElement === document.body)) startButton.focus({ preventScroll: true });
       wasBusy = working;
+      persist();
     }
     // A redraw of the row lists keeps keyboard focus: on the same control when it is still there, else on that row's first live button.
     function keepFocus(draw) {
@@ -188,7 +237,9 @@
     }
     function next() {
       if (draft.step === LAST) { start(); return; }
-      if (!stepBlocker(draft.step)) goTo(draft.step + 1);
+      if (stepBlocker(draft.step)) return;
+      if (STEPS[draft.step].id === "folder") { checkFolder(true); update(); return; } // checked once more on Next; the answer moves on
+      goTo(draft.step + 1);
     }
     function render(el) {
       root = el;
@@ -248,14 +299,24 @@
         const copied = document.execCommand("copy"); input.remove(); page.showToast(copied ? done : `Could not copy. Select the ${what} and copy it by hand`);
       }
     }
-    function start() {
+    let confirming = false;
+    function start(event) {
       // Read again from the current state: a button forced on through the page still sends nothing that is not ready here.
-      if (busy() || blocker() || held() || draft.step !== LAST) return;
-      const payload = { type: "completeFirstRun", name: draft.name.trim(), folder: draft.folder, cli: tools.leader(), projectOnly: draft.projectOnly };
+      if (busy() || blocker() || held() || draft.step !== LAST || confirming) return;
+      const payload = { type: "completeFirstRun", name: draft.name.trim(), folder: draft.folder, cli: tools.leader(), projectOnly: draft.projectOnly, permissionMode: draft.mode };
       if (consented()) payload.acpConsent = true; // only for an added tool the person ticked the Full access box for; never for a built-in
-      const sent = page.sendSettingsAction(KEY.complete, payload);
-      if (sent) { draft.attempt = attemptKey(); draft.last = "complete"; }
-      update();
+      const send = (confirmBypass) => {
+        confirming = false;
+        if (busy() || blocker() || held()) return;
+        const sent = page.sendSettingsAction(KEY.complete, confirmBypass ? { ...payload, confirmBypass: true } : payload);
+        if (sent) { draft.attempt = attemptKey(); draft.last = "complete"; }
+        update();
+      };
+      if (draft.mode !== "bypass") { send(false); return; }
+      // Bypass is never chosen by one click: the server refuses it without this explicit confirmation.
+      confirming = true;
+      page.confirmAction({ title: "Start in Bypass?", body: `${page.cliLabel(tools.leader())} will edit files and run commands in ${draft.folder} without asking you first. You can switch to a more careful mode at any time from the button under the chat.`, ok: "Start in Bypass", danger: true },
+        () => send(true), event?.currentTarget ?? q("frunStart"), () => { confirming = false; });
     }
     function skip(opener) {
       if (busy() || held()) return;

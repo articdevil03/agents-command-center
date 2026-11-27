@@ -1,6 +1,6 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { keyFixture, KEY, begin, until } from "./pack29-opencode-key.setup.ts";
 
 test("registered handlers keep key and capability private across two sockets and action recording", async (t) => {

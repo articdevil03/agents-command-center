@@ -177,10 +177,14 @@ test("the sweep: every leader implementation has steer, sendLeaderTurn has exact
   // The definition, then the places that start a turn: a normal chat, Save, the resend of a steer the CLI handed back,
   // and the two fixed-crew task turns (an owner-requested execution, and an owner's run request: both refuse while a reply runs; the saved request awaits delivery and records failure without replay).
   const calls = index.split("\n").map((line, at) => ({ line: line.trim().replace(/^export /, ""), at })).filter(({ line }) => /\bsendLeaderTurn\(/.test(line) && !line.startsWith("//"));
+  assert.ok(calls.length > 0, "sendLeaderTurn callers must be found");
+  console.log("sendLeaderTurn census:", calls.map(({ line }) => line).join("\n"));
   assert.deepEqual(calls.map(({ line }) => line.slice(0, 68)).sort(), [
     "function sendLeaderTurn(tabId: string, text: string, images: string[",
     "const turn = sendLeaderTurn(tabId, `Save a concise handover of this ",
     "void sendLeaderTurn(tabId, steer.text, steer.images).catch((err) => ",
+    "void sendLeaderTurn(tabId, `The owner approved the ${kind} for task ",
+    "const delivered = await sendLeaderTurn(message.tabId, `Run ${item.ru",
     "const delivered = await sendLeaderTurn(tabId, `The owner requested $",
     "void sendLeaderTurn(message.tabId, `The owner requests work from ${m",
     "void sendLeaderTurn(message.tabId, message.text, images, files, user",

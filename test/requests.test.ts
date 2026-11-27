@@ -1,13 +1,13 @@
+import { scratchDir } from "./temp-root.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { RequestsStore } from "../server/requests.ts";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 
 function harness() {
-  const root = mkdtempSync(join(tmpdir(), "cc-requests-test-"));
+  const root = scratchDir("cc-requests-test-");
   return { root, store: new RequestsStore(root), close: () => removeWithRetry(root) };
 }
 

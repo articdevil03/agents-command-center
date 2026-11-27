@@ -1,5 +1,6 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { socketGitFixture } from "./pack26-review1-run2-git-helpers.ts";
 import { bridgeCall } from "./pack18-orch-harness.ts";
@@ -30,6 +31,8 @@ export async function recoveryGitFixture(options: Record<string, unknown> = {}) 
     return reply.body.result;
   };
   const otherTab = async (allowed: boolean) => {
+    // The injected failure belongs to the abandoned action, not the next planning discovery.
+    if (allowed) writeFileSync(join(f.server.temp, "git-process-options.json"), "{}");
     const reply = await f.tool("begin_planning", { expected: null, brief: "Read and plan" }, "fixed-second");
     assert.equal(reply.ok, allowed, reply.text);
     if (allowed) { assert.ok(reply.value.runId); await f.ended(reply.value.runId, "fixed-second"); }

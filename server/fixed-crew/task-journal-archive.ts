@@ -1,3 +1,4 @@
+import { releasedUnknownExecution } from "../workflow-gates/policy.ts";
 import { join } from "node:path";
 import { assertJournalCapacity, journalHasCapacity, executionJournal, saveJournal, type FixedExecution, type Journal } from "./task-execution.ts";
 import { archiveHash, archiveJson, executionArchivePath, optionalArchiveBytes, publishImmutable, readExecutionArchive } from "./task-archive-files.ts";
@@ -17,10 +18,17 @@ export function publishExecutionArchive(root: string, tabId: string, execution: 
   if (archiveJson(readExecutionArchive(root, tabId, execution.id)) !== archiveJson(execution)) throw new Error("Execution archive verification failed.");
 }
 export function completionExecutions(root: string, tabId: string, task: Task, journal: Journal): FixedExecution[] {
-  if (journal.activeExecutionId || journal.executions.some((run) => !settledExecution(run))) throw new Error("Journal has active, unended, interrupted or unconsumed successful work.");
-  const selected = journal.executions.filter((run) => run.taskId === task.id || task.coordinatorSessions.includes(run.id));
+  const released = (run: FixedExecution) => run.taskId === task.id && run.tabId === tabId && run.status === "interrupted" && !run.processEnded
+    && task.executions.some((entry) => entry.id === run.id && entry.planVersion === run.planVersion && entry.role === run.role && entry.kind === run.kind && releasedUnknownExecution(task, entry));
+  if (journal.activeExecutionId && !journal.executions.some((run) => run.id === journal.activeExecutionId && released(run))
+    || journal.executions.some((run) => !settledExecution(run) && !released(run))) throw new Error("Journal has active, unended, interrupted or unconsumed successful work.");
+  const selected = journal.executions.filter((run) => settledExecution(run) && (run.taskId === task.id || task.coordinatorSessions.includes(run.id)));
   for (const run of task.executions) {
     let bound = journal.executions.find((entry) => entry.id === run.id);
+    if (releasedUnknownExecution(task, run)) {
+      if (bound && !released(bound)) throw new Error("Released unknown execution provenance mismatch.");
+      continue;
+    }
     if (!bound) {
       try { bound = readExecutionArchive(root, tabId, run.id); }
       catch (error) {
@@ -38,11 +46,12 @@ export function completionExecutions(root: string, tabId: string, task: Task, jo
   for (const session of task.coordinatorSessions) {
     const live = journal.executions.find((run) => run.id === session);
     let run = live;
+    if (!run && task.source === "leader-supplied") continue;
     if (!run) {
       try { run = readExecutionArchive(root, tabId, session); }
       catch (error) {
-        // createTask records its accepting Planner first. Later entries may
-        // be Leader tool sessions, which legitimately have no worker journal.
+        // Planner-sourced tasks require their first accepting Planner archive.
+        // Leader-supplied tasks have no accepting Planner; tool sessions have no worker journal.
         if ((error as NodeJS.ErrnoException).code === "ENOENT" && session !== task.coordinatorSessions[0]) continue;
         throw error;
       }

@@ -263,12 +263,14 @@ test("shipped dependency call site rejects round-2 constructs and undeclared rea
   console.log(`removed zod declaration: RED exit ${red.status}, GREEN exit ${green.status}`);
 });
 
-// Every local file an entry script imports must ship with it. Shipped = what the public export copies (git-tracked files),
+// Every local file an entry script imports must ship with it. The candidate uses export:public --working-tree's tracked and new files.
 // and entries = every `node scripts/<file>` the project's own npm scripts run. Nothing here is a hand-picked list.
 test("every local import of every shipped entry script is itself shipped, and the check goes red when one is missing", () => {
   const tracked = spawnSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" });
   assert.equal(tracked.status, 0, tracked.stderr);
-  const shipped = new Set(tracked.stdout.split("\0").filter(Boolean));
+  const added = spawnSync("git", ["ls-files", "-z", "--others", "--exclude-standard", "--", "scripts", "server", "public", "electron", "test", "build"], { cwd: root, encoding: "utf8" });
+  assert.equal(added.status, 0, added.stderr);
+  const shipped = new Set((tracked.stdout + added.stdout).split("\0").filter(Boolean));
   // Plus every top-level script that guards its own start with isMain(): it is run directly too (mutation-proof, pack29-installer-proof, ...).
   const direct = [...shipped].filter((file) => /^scripts\/[^/]+\.mjs$/.test(file) && readFileSync(join(root, file), "utf8").includes("isMain(import.meta.url)"));
   const entries = [...new Set([...packageScriptEntries(JSON.parse(readFileSync(join(root, "package.json"), "utf8"))), ...direct])].sort();
@@ -277,7 +279,7 @@ test("every local import of every shipped entry script is itself shipped, and th
   const without = new Set([...shipped].filter((file) => file !== "scripts/is-main.mjs"));
   const red = missingFromShipped(root, entries, without);
   assert.ok(red.length >= 6 && red.every((line) => line.endsWith("needs scripts/is-main.mjs")), `removing is-main.mjs must flag every entry that imports it; got ${JSON.stringify(red)}`);
-  for (const dynamic of ['scripts/packaged-smoke-proof/steps-dist-1.mjs', 'scripts/sweep/main.mjs', 'scripts/sweep/run.mjs', 'scripts/sweep/lanes.mjs']) {
+  for (const dynamic of ['scripts/packaged-smoke-proof/steps-dist-1.mjs', 'scripts/sweep/main.mjs', 'scripts/sweep/run.mjs', 'scripts/sweep/lanes.mjs', 'scripts/mutations/pack-a-schema-gates.mjs', 'scripts/mutations/pack-a-runtime-ui.mjs']) {
     assert.ok(shipped.has(dynamic), `dynamic import target FOUND: ${dynamic}`);
     const missing = missingFromShipped(root, entries, new Set([...shipped].filter((file) => file !== dynamic)));
     assert.ok(missing.some((line) => line.endsWith(`needs ${dynamic}`)), `removing dynamic target must fail the shipped check: ${dynamic}; got ${JSON.stringify(missing)}`);

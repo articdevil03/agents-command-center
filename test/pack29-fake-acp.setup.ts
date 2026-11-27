@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";

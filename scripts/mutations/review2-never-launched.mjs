@@ -1,10 +1,5 @@
 export const neverLaunchedMutations = [
-  [
-    "p26r7-never-dispatch",
-    "server/main/fixed-task-tools.ts",
-    "const cancelled = cancelUnlaunchedTask(actor, task, runId, reason, journal);",
-    "const cancelled = null;"
-  ],
+  ["p26r7-never-dispatch","server/main/task-execution-recovery.ts","const cancelled = cancelUnlaunchedTask(actor, task, runId, reason, journal);","const cancelled = null;"],
   [
     "p26r7-never-legacy-interrupted",
     "server/fixed-crew/task-transitions.ts",
@@ -35,46 +30,11 @@ export const neverLaunchedMutations = [
     "&& authenticTaskRequest(task, run) && !taskOnlyResultProvenance(task, run)) continue;",
     "&& false) continue;"
   ],
-  [
-    "p26r7-never-request-proof",
-    "server/main/fixed-task-tools.ts",
-    "if (!authenticTaskRequest(task, run)) throw",
-    "if (false) throw"
-  ],
-  [
-    "p26r7-never-live-journal",
-    "server/main/fixed-task-tools.ts",
-    "if (journal.executions.some((entry) => entry.id === runId)) return null;",
-    "if (false) return null;"
-  ],
-  [
-    "p26r7-never-archive",
-    "server/main/fixed-task-tools.ts",
-    "if (!archiveAbsent) throw",
-    "if (false) throw"
-  ],
-  [
-    "p26r7-never-runtime",
-    "server/main/fixed-task-tools.ts",
-    "if (taskOnlyRuntimeBlocked(actor.tabId, runId, root)) throw",
-    "if (false) throw"
-  ],
-  [
-    "p26r7-never-location",
-    "server/main/fixed-task-tools.ts",
-    "  if (fixedTasks !== store || dataRoot !== root || tabLocation(actor.tabId)?.tab !== tab || tab.folder !== folder\n    || !isFixedTab(tab) || JSON.stringify(tab.fixedCrew) !== fixedSnapshot || leaders.get(actor.tabId) !== leader || !isCurrentFixedLeader(actor)\n    || JSON.stringify(store.get(actor.tabId)) !== JSON.stringify(task)) throw new Error(\"Captured task-only authority or location changed.\");",
-    "  if (false) throw new Error(\"Captured task-only authority or location changed.\");"
-  ],
-  [
-    "p26r7-never-positive-result",
-    "server/main/fixed-task-tools.ts",
-    "if (taskOnlyResultProvenance(task, run)) throw",
-    "if (false) throw"
-  ],
-  [
-    "p26r7-never-journal-facts",
-    "server/main/fixed-task-tools.ts",
-    "const diskJournal = readJournalSnapshot(root, actor.tabId);",
-    "const diskJournal = journal;"
-  ]
+  ["p26r7-never-request-proof","server/main/task-execution-recovery.ts","if (!authenticTaskRequest(task, run)) throw","if (false) throw"],
+  ["p26r7-never-live-journal","server/main/task-execution-recovery.ts","if (journal.executions.some((entry) => entry.id === runId)) return null;","if (false) return null;"],
+  ["p26r7-never-archive","server/main/task-execution-recovery.ts","if (!archiveAbsent) throw","if (false) throw"],
+  ["p26r7-never-runtime","server/main/task-execution-recovery.ts","if (taskOnlyRuntimeBlocked(actor.tabId, runId, root)) throw","if (false) throw"],
+  ["p26r7-never-location","server/main/task-execution-recovery.ts","  if (fixedTasks !== store || dataRoot !== root || tabLocation(actor.tabId)?.tab !== tab || tab.folder !== folder\n    || !isFixedTab(tab) || JSON.stringify(tab.fixedCrew) !== fixedSnapshot || leaders.get(actor.tabId) !== leader || !isCurrentFixedLeader(actor)\n    || JSON.stringify(store.get(actor.tabId)) !== JSON.stringify(task)) throw new Error(\"Captured task-only authority or location changed.\");","  if (false) throw new Error(\"Captured task-only authority or location changed.\");"],
+  ["p26r7-never-positive-result","server/main/task-execution-recovery.ts","if (taskOnlyResultProvenance(task, run)) throw","if (false) throw"],
+  ["p26r7-never-journal-facts","server/main/task-execution-recovery.ts","const diskJournal = readJournalSnapshot(root, actor.tabId);","const diskJournal = journal;"]
 ];

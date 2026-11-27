@@ -143,3 +143,6 @@ export let unconfirmedRunIds: Set<string>;
 export function setUnconfirmedRunIds(value: Set<string>): void { unconfirmedRunIds = value; }
 export const reportedChatProblems = new Set<string>();
 export type WorkspacesShape = typeof workspaces;
+
+// Volatile authority binds reports to the Leader and policy that reserved them.
+export const fixedRunBindings = new Map<string, { root: string; tabId: string; instance: object; policyRevision: number; policyGates?: string }>();

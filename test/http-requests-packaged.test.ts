@@ -186,11 +186,11 @@ test("POST /api/paste-image: a packaged data root moves scratch with it", async 
     const port = await waitReady(proc);
     const res = await request({ port, method: "POST", path: "/api/paste-image",
       headers: { Origin: `http://${HOST}:${port}`, "Content-Type": "image/png", "X-Request-Id": "upload_packaged" },
-      body: "packaged test png", deadlineMs: 5000 });
+      body: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), deadlineMs: 5000 });
     assert.equal(res.status, 200);
     const saved = JSON.parse(res.body).path;
     assert.equal(dirname(saved), join(dataDir, "scratch"), "scratch must follow CC_DATA_DIR, not the app's own root");
-    assert.equal(readFileSync(saved, "utf8"), "packaged test png");
+    assert.deepEqual(readFileSync(saved), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   } finally {
     try { if (proc) await stopChild(proc); }
     finally { removeWithRetry(dataDir); }

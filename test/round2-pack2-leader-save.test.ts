@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
@@ -11,12 +12,18 @@ import { fixtureWorkspaces, tempWorkspaceFolders, loadFixed, startHelper, setAss
 const LEADER = (server: any) => server.getWorkspaces().projects[0].tabs[0].fixedCrew.preferences.leader;
 const CLAUDE_NEXT = () => ({ cli: "claude", model: config.MODEL_OPTIONS.claude!.find((model) => model !== "claude-sonnet-5-5[1m]")!, effort: "high" });
 const CLAUDE_NOW = { cli: "claude", model: "claude-sonnet-5-5[1m]", effort: "medium" };
+// Hold the fake vendor reply until each in-flight assertion finishes, independent of CPU load.
+function completeHeldReply(server: any) {
+  const handle = server.leaderHandles.at(-1);
+  handle.callbacks.onDelta(`answer:${server.chats.at(-1).text}`);
+  handle.callbacks.onDone();
+}
 
 test("pack 2 C7: a leader assignment saved mid-answer is saved at once, never touches the live answer, and the next turn runs on a fresh leader with the saved choice", async () => {
-  const server = await loadFixed({ skipHealth: true, leaderDelayMs: 150 }), ws = connect(server);
+  const server = await loadFixed({ skipHealth: true, hangLeader: true }), ws = connect(server);
   try {
   ws.message({ type: "chat", tabId: "alpha-dev", text: "long answer" });
-  await tick(20);
+  await waitFor(() => server.activeLeaderTurns.has("alpha-dev"), "the held answer starts");
   assert.equal(server.activeLeaderTurns.has("alpha-dev"), true, "an answer is being written");
   const handle = server.leaderHandles[0];
   const next = CLAUDE_NEXT();
@@ -25,6 +32,7 @@ test("pack 2 C7: a leader assignment saved mid-answer is saved at once, never to
   assert.equal(handle.stopCalls, 0, "nor stopped");
   assert.equal(server.leaderSeats.get("alpha-dev").effort, "medium", "nor is the effort the live session reads");
   assert.deepEqual(LEADER(server), { assignment: next, source: "user" }, "the choice itself is saved at once");
+  completeHeldReply(server);
   await waitFor(() => !server.activeLeaderTurns.has("alpha-dev"), "the answer ends");
   await tick(10);
   assert.deepEqual([handle.modelCalls, handle.stopCalls], [[], 0], "the finished answer does not change the live leader either");
@@ -35,24 +43,27 @@ test("pack 2 C7: a leader assignment saved mid-answer is saved at once, never to
   assert.equal(handle.stopCalls, 1, "the old session is retired before the next turn");
   assert.deepEqual([server.leaderCreates[1].settings.model, server.leaderCreates[1].settings.effort], [next.model, next.effort], "the fresh leader starts on the saved choice");
   assert.deepEqual(server.leaderCreates[0].settings, { model: CLAUDE_NOW.model, effort: CLAUDE_NOW.effort }, "the first leader ran on the earlier choice");
+  completeHeldReply(server);
   await waitFor(() => !server.activeLeaderTurns.has("alpha-dev"), "the next answer ends");
   ws.message({ type: "chat", tabId: "alpha-dev", text: "third turn" });
   await waitFor(() => server.activeLeaderTurns.has("alpha-dev"), "the third turn starts");
   assert.equal(server.leaderCreates.length, 2, "the fresh leader keeps serving: the saved choice it started on is recorded, so no further restart");
+  completeHeldReply(server);
   await waitFor(() => !server.activeLeaderTurns.has("alpha-dev"), "the third answer ends");
-  } finally { await settleLeaderTurns(server); }
+  } finally { server.stopLeaderSession("alpha-dev"); await settleLeaderTurns(server); }
 });
 
 test("pack 2 C7: a leader CLI change mid-answer is refused and saves nothing; a Stop leaves the saved choice for the successor leader", async () => {
-  const live = await loadFixed({ skipHealth: true, leaderDelayMs: 100 }), ws = connect(live);
+  const live = await loadFixed({ skipHealth: true, hangLeader: true }), ws = connect(live);
   let stopped: any = null;
   try {
   ws.message({ type: "chat", tabId: "alpha-dev", text: "answer" });
-  await tick(10);
+  await waitFor(() => live.activeLeaderTurns.has("alpha-dev"), "the held answer starts");
   const refused = await setAssignment(ws, "alpha-dev", "leader", { cli: "codex", model: "gpt-6.1-sol", effort: "high" });
   assert.match(refused.message, /Finish the leader's current reply before changing its CLI or instructions/);
   assert.deepEqual(LEADER(live).assignment, CLAUDE_NOW, "a refused change saves nothing");
   assert.equal(ws.messages.some((message: any) => message.type === "chatError"), false, "a refused change never fails a turn");
+  completeHeldReply(live);
   await waitFor(() => !live.activeLeaderTurns.has("alpha-dev"), "the answer ends");
 
   stopped = await loadFixed({ skipHealth: true, hangLeader: true });
@@ -70,15 +81,18 @@ test("pack 2 C7: a leader CLI change mid-answer is refused and saves nothing; a 
   wsStopped.message({ type: "chat", tabId: "alpha-dev", text: "again" });
   await tick(10);
   assert.deepEqual([stopped.leaderCreates.at(-1).settings.model, stopped.leaderCreates.at(-1).settings.effort], [next.model, next.effort], "the successor reads the saved assignment");
-  } finally { await settleLeaderTurns(...[live, stopped].filter(Boolean)); }
+  } finally {
+    for (const server of [live, stopped].filter(Boolean)) server.stopLeaderSession("alpha-dev");
+    await settleLeaderTurns(...[live, stopped].filter(Boolean));
+  }
 });
 
 test("round 1 fix 1: a leader assignment whose save failed mid-answer leaves both the saved and the live settings unchanged", async () => {
   let failWrite = false;
-  const server = await loadFixed({ skipHealth: true, leaderDelayMs: 150, failWorkspaceWrite: () => failWrite }), ws = connect(server);
+  const server = await loadFixed({ skipHealth: true, hangLeader: true, failWorkspaceWrite: () => failWrite }), ws = connect(server);
   try {
     ws.message({ type: "chat", tabId: "alpha-dev", text: "long answer" });
-    await tick(20);
+    await waitFor(() => server.activeLeaderTurns.has("alpha-dev"), "the held answer starts");
     assert.equal(server.activeLeaderTurns.has("alpha-dev"), true, "an answer is being written");
     const handle = server.leaderHandles[0];
     failWrite = true;
@@ -87,13 +101,16 @@ test("round 1 fix 1: a leader assignment whose save failed mid-answer leaves bot
     assert.match(refused.message, /workspace disk failed/, "the refusal is reported");
     assert.deepEqual(LEADER(server).assignment, CLAUDE_NOW, "the saved settings are unchanged");
     assert.deepEqual(server.stateMessage().projects[0].tabs[0].fixedCrew.preferences.leader.assignment, CLAUDE_NOW, "and so are the current (in-memory) settings the page and the next turn read");
+    completeHeldReply(server);
     await waitFor(() => !server.activeLeaderTurns.has("alpha-dev"), "the answer ends");
     ws.message({ type: "chat", tabId: "alpha-dev", text: "next turn" });
+    await waitFor(() => server.activeLeaderTurns.has("alpha-dev") && server.chats.length === 2, "the next held answer starts");
+    completeHeldReply(server);
     await waitFor(() => !server.activeLeaderTurns.has("alpha-dev") && server.chats.length === 2, "the next answer");
     assert.deepEqual([handle.modelCalls, handle.stopCalls], [[], 0], "the live leader keeps the settings the saved crew has");
     assert.equal(server.leaderCreates.length, 1, "no fresh leader: the saved settings never changed");
     assert.equal(server.leaderSeats.get("alpha-dev").effort, "medium");
-  } finally { await settleLeaderTurns(server); }
+  } finally { server.stopLeaderSession("alpha-dev"); await settleLeaderTurns(server); }
 });
 
 test("round 1 fix 3: Save broadcasts 'saved' only after the leader's history entry exists, even when that write is slow", async () => {

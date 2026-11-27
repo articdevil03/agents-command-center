@@ -36,9 +36,9 @@ export async function canonicalDirectory(value: unknown, label: string): Promise
   if (!isAbsolute(candidate) || candidate.split(/[\\/]+/).includes("..")) throw new Error(`${label} must be an absolute directory path without traversal`);
   let canonical: string;
   try { canonical = await realpath(candidate); }
-  catch { throw new Error(`${label} folder does not exist`); }
+  catch { throw new Error(`${label.endsWith("folder") ? label : `${label} folder`} does not exist`); }
   try { if (!(await stat(canonical)).isDirectory()) throw new Error(`${label} must be a directory`); }
-  catch (error) { if (error instanceof Error && error.message.includes("must be a directory")) throw error; throw new Error(`${label} folder is unavailable`); }
+  catch (error) { if (error instanceof Error && error.message.includes("must be a directory")) throw error; throw new Error(`${label.endsWith("folder") ? label : `${label} folder`} is unavailable`); }
   return canonical;
 }
 

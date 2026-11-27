@@ -1,13 +1,14 @@
+import { fixture, serviceFixture, request, cancel } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { SettingsService } from "../server/settings/service.ts";
 import { CLI_CATALOG } from "../server/settings/cli-catalog.ts";
-import { fixture, serviceFixture, request, cancel } from "./pack29-cli-install.setup.ts";
 
 test("registered WebSocket handler drives real service and canonical reconnect/close-warning state", async () => {
   const fx = serviceFixture({ hold: true }), previous = process.env.CC_DATA_DIR;
   process.env.CC_DATA_DIR = fx.data;
+  try {
   const state = await import("../server/main/state.ts");
   const config = await import("../server/config.ts");
   const { ChatStore } = await import("../server/chat-store.ts");
@@ -27,7 +28,6 @@ test("registered WebSocket handler drives real service and canonical reconnect/c
     }
     assert.fail(`No handler reply for ${id}: ${JSON.stringify(replies)}`);
   };
-  try {
     handleMessage(ws, JSON.stringify({ ...request("qwen", "bad"), command: "hostile" }));
     assert.equal((await waitFor("bad")).type, "error"); assert.equal(fx.calls.length, 0);
     handleMessage(ws, JSON.stringify({ ...request("qwen", "no_confirm"), confirm: false }));

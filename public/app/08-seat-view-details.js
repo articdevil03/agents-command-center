@@ -99,10 +99,16 @@
       const tokens = usageTokens(current.usage);
       return `<div class="facts">${fact("Doing now", esc(doing), ` title="${esc(doing)}"`)}${fact("Model", `${esc(modelLine(current.cli, current.model, current.effort))} <span class="faint">· this run</span>`)}${fact("Running for", esc(spanText(current.startedAt)), ` data-run-time="${esc(current.runId)}"`)}${fact("Tokens", tokens !== null ? `${esc(fmtK(tokens))} <span class="faint">· this run</span>` : "Not reported")}</div>`;
     }
-    return `<div class="facts">${fact("Doing now", esc(doing), ` title="${esc(doing)}"`)}${fact("Model", `${esc(modelLine(seat.cli, seat.model, seat.effort))} <span class="faint">· next run</span>`)}${fact("Last run", last ? `${esc(agoText(last.endedAt ?? last.startedAt))} · took ${esc(spanText(last.startedAt, last.endedAt ?? last.startedAt))}` : "None yet")}${fact("Access", esc(accessText(tab, seat)), ` title="${esc(accessText(tab, seat))}"`)}</div>`;
+    const saved = historyBySeat.get(seatKeyOf(tab, seat));
+    const latest = Array.isArray(saved) ? Math.max(0, ...saved.map((run) => Number(run.timestamp ?? run.startedAt ?? run.started ?? 0))) : 0;
+    return `<div class="facts">${fact("Doing now", esc(doing), ` title="${esc(doing)}"`)}${fact("Model", `${esc(modelLine(seat.cli, seat.model, seat.effort))} <span class="faint">· next run</span>`)}${fact("Last run", last ? `${esc(agoText(last.endedAt ?? last.startedAt))} · took ${esc(spanText(last.startedAt, last.endedAt ?? last.startedAt))}` : latest ? esc(historyDate(latest)) : !Array.isArray(saved) ? "Checking saved runs" : "None yet")}${fact("Access", esc(accessText(tab, seat)), ` title="${esc(accessText(tab, seat))}"`)}</div>`;
   }
   function lastResult(tab, seat, last, heading) {
-    if (!last) return `<h3>${heading}</h3><p class="faint" style="margin:0">No finished run yet in this crew.</p>`;
+    if (!last) {
+      const saved = historyBySeat.get(seatKeyOf(tab, seat));
+      const text = saved?.length ? `${saved.length} saved run${saved.length === 1 ? "" : "s"}. Open History to read the result.` : !Array.isArray(saved) ? historyInFlight.has(seatKeyOf(tab, seat)) ? "Checking saved runs." : "Open History to check saved runs." : "No saved run yet.";
+      return `<h3>${heading}</h3><p class="faint" style="margin:0">${text}</p>${saved?.length ? '<button type="button" class="btn sm" data-run-view="history">Open History</button>' : ""}`;
+    }
     const bad = last.status === "failed" || last.status === "stopped", findings = last.outcome === "findings";
     return `<h3>${heading}</h3><div class="last${bad ? " bad" : findings ? " wait" : ""}"><div class="lh"><span class="rs"></span><b title="${plainMd(last.label)}">${plainMd(last.label)}</b><span class="metarow"><span${bad ? ' class="bad"' : findings ? "" : ' class="ok"'}>${esc(cap(last.outcome ?? last.status))}</span><span>${esc(agoText(last.endedAt ?? last.startedAt))}</span><span>took ${esc(spanText(last.startedAt, last.endedAt ?? last.startedAt))}</span><span>${esc(modelLine(last.cli, last.model, last.effort))}</span></span><span class="spacer"></span><button type="button" class="btn sm" data-run-view="history" data-last-history>Open History</button></div></div>`;
   }
@@ -111,6 +117,7 @@
     const focused = document.activeElement?.dataset?.runTab ?? document.activeElement?.dataset?.historyTimestamp ?? (document.activeElement?.matches?.("[data-run-view]") ? `view:${document.activeElement.dataset.runView}` : document.activeElement?.matches?.("[data-back-history]") ? "back-history" : document.activeElement?.matches?.("[data-chat-live]") ? "chat-live" : "");
     const key = seatKeyOf(tab, seat);
     const active = liveRuns(tab, seat);
+    if (!active.length && !historyRequested.has(key) && !historyFailed.has(key)) requestHistory(tab, seat);
     const selected = active.find((run) => run.runId === selectedRunBySeat.get(seat.slot)) ?? active[0];
     if (selected) selectedRunBySeat.set(seat.slot, selected.runId);
     const line = seatLine(tab, seat), blocked = seatBlocked(tab, seat), dot = seatDot(tab, seat, line);

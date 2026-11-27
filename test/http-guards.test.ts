@@ -107,7 +107,7 @@ test("new upload routes enforce Host and Origin and echo the request id on refus
 // The WHATWG URL parser already collapses a literal or bare-%2e-encoded ".."
 // segment, so that alone never reaches serveStatic. But it does NOT decode
 // an encoded slash (%2f) while segmenting, so "..%2fserver%2findex.ts" (one
-// opaque segment, no real "/" inside it) survives untouched as a pathname —
+// opaque segment, no real "/" inside it) survives untouched as a pathname ,
 // and only becomes "../server/index.ts" after serveStatic's own
 // decodeURIComponent runs, by which point the URL-level normalization has
 // already happened. isWithinDir is what catches that at the real call site.
@@ -116,14 +116,15 @@ test("a request for a path outside public/ (encoded-slash traversal) is rejected
   assert.equal(res.status, 403);
 });
 
+const UPLOAD_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pHUAAAAASUVORK5CYII=", "base64");
 test("POST /api/paste-image writes only inside the temporary scratch directory", async () => {
   const res = await request({ method: "POST", path: "/api/paste-image",
-    headers: { Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": "upload_save" }, body: "test png" });
+    headers: { Origin: BASE_ORIGIN, "Content-Type": "image/png", "X-Request-Id": "upload_save" }, body: UPLOAD_PNG });
   assert.equal(res.status, 200);
   const saved = JSON.parse(res.body).path;
   assert.equal(JSON.parse(res.body).requestId, "upload_save");
   assert.equal(dirname(saved), join(root, "data", "scratch"));
-  assert.equal(readFileSync(saved, "utf8"), "test png");
+  assert.deepEqual(readFileSync(saved), UPLOAD_PNG);
 });
 
 test("paste-image requires a valid request id, has no legacy missing-id route, and refuses malformed ids", async () => {
@@ -216,7 +217,7 @@ test("every upload route refuses a missing or wrong X-App-Key (403) and writes n
       assert.equal(res.status, 403, `${route.path} with ${label}: ${res.body}`);
     }
     assert.equal(stored().length, before, `${route.path}: a refused upload stores nothing`);
-    const ok = await request({ method: "POST", path: route.path, headers: { Origin: BASE_ORIGIN, "X-Request-Id": "key_control", ...route.headers }, body: "keyed" });
+    const ok = await request({ method: "POST", path: route.path, headers: { Origin: BASE_ORIGIN, "X-Request-Id": "key_control", ...route.headers }, body: UPLOAD_PNG });
     assert.equal(ok.status, 200, `${route.path} with the right key: ${ok.body}`);
   }
 });

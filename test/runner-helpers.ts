@@ -1,5 +1,6 @@
 import { afterEach } from "node:test";
 import { EventEmitter } from "node:events";
+import { RecordingInput } from "./recording-input.ts";
 import { mkdirSync } from "node:fs";
 import * as path from "node:path";
 import { fakeCliOnPath, importWithTempDataRoot, scratchDir } from "./temp-root.ts";
@@ -17,6 +18,7 @@ export const { dataDir: isolatedData, modules: { config, runner, history, leader
 fakeCliOnPath();
 
 export class FakeProc extends EventEmitter {
+  stdin = new RecordingInput();
   stdout = new EventEmitter();
   stderr = new EventEmitter();
   pid: number;

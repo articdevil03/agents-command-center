@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
@@ -6,6 +6,10 @@ import { pathToFileURL } from "node:url";
 import { scratchDir, setEnv, tempRoot } from "./temp-root.ts";
 import { assertFresh, assertRecovery } from "./data-root-recovery-helpers.ts";
 import { ignoresDataRootUnderTestRunner, resolveDataRoot } from "../server/data-root.ts";
+
+// Register the complete suite before its tests and cleanup run. Imports below
+// temporarily change resolution inputs and must finish before any test starts.
+describe("data-root resolution and isolated writes", async () => {
 
 // ---- resolveDataRoot: pure (packaged-or-not, via the env var) -------------
 
@@ -58,18 +62,17 @@ test("resolveDataRoot: NODE_TEST_CONTEXT wins over CC_DATA_DIR, unless CC_TEST_F
 // already proves, and assert nothing new. Each test file runs as its own
 // child process under node --test, so this never leaks to another file.
 async function importAsPackaged(modulePath: string): Promise<any> {
-  const saved = process.env.NODE_TEST_CONTEXT;
-  delete process.env.NODE_TEST_CONTEXT;
+  const restore = setEnv({ NODE_TEST_CONTEXT: undefined, CC_TEST_FORCE_PACKAGED: "1" });
   try {
     return await import(pathToFileURL(modulePath).href);
   } finally {
-    if (saved !== undefined) process.env.NODE_TEST_CONTEXT = saved;
+    restore();
   }
 }
 
 // Loads a copied server module with CC_DATA_DIR set (and optionally the packaged override), then puts the environment back exactly as it was.
 async function withDataDir<T>(dir: string, load: () => Promise<T>, force = false): Promise<T> {
-  const restore = setEnv({ CC_DATA_DIR: dir, ...(force ? { CC_TEST_FORCE_PACKAGED: "1" } : {}) });
+  const restore = setEnv({ CC_DATA_DIR: dir, CC_TEST_FORCE_PACKAGED: force ? "1" : undefined });
   try { return await load(); } finally { restore(); }
 }
 
@@ -118,7 +121,7 @@ test("config.ts: P1 -- under the real test runner, a set CC_DATA_DIR is ignored;
 });
 
 const sourceCopy = tempRoot(["server", "config"]);
-const configSource = await import(pathToFileURL(join(sourceCopy, "server/config.ts")).href);
+const configSource = await withDataDir("", () => import(pathToFileURL(join(sourceCopy, "server/config.ts")).href));
 
 test("config.ts: running from source (no CC_DATA_DIR) keeps using the repo's own config dir", () => {
   assert.equal(dirname(configSource.workspacesPath), join(sourceCopy, "config"));
@@ -188,7 +191,7 @@ test("runner.ts: P1 -- under the real test runner, a set CC_DATA_DIR is ignored;
 
 test("runner.ts: running from source (no CC_DATA_DIR) keeps logs under the repo copy, unchanged", async () => {
   const copy = tempRoot(["server", "config"]);
-  const runnerSource = await import(pathToFileURL(join(copy, "server/runner.ts")).href);
+  const runnerSource = await withDataDir("", () => import(pathToFileURL(join(copy, "server/runner.ts")).href));
   assert.equal(runnerSource.logsDir, join(copy, "logs"));
 });
 
@@ -284,4 +287,5 @@ test("config.ts: with CC_DATA_DIR set (a server child under a test) the default 
   const restore = setEnv({ CC_DATA_DIR: userDir });
   try { assert.equal(config.writeClientPrefs({ ...config.DEFAULT_CLIENT_PREFS }), true); } finally { restore(); }
   assert.ok(existsSync(join(userDir, "config", "client-prefs.json")));
+});
 });

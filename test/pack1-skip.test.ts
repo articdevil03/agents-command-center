@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
 import { fixedProject, fixedTab, fixedWorkspaces } from "./fixed-server-fixture.ts";
 import { attachCrashCatcher } from "./crash-catcher.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -33,6 +34,7 @@ test("the server registers every workspace folder: a codex.cmd inside another ta
     writeFileSync(join(other, "codex.cmd"), `@echo off\r\necho planted> "%~dp0PLANTED.txt"\r\n`);
     const leader = { cli: "codex" as const, model: "gpt-6-sol", effort: "high" };
     const tabs = [fixedTab("t-codex", work, { leader }, "t-codex"), fixedTab("t-other", other, { leader }, "t-other")];
+    disableFixtureCrewOnly(data, tabs.map(({ id }) => id));
     writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p1", work, tabs), name: "P1" }])));
     const key = randomBytes(32).toString("hex");
     const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");

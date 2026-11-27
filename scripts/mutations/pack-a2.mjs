@@ -1,0 +1,18 @@
+export const packA2Mutations = [
+  ["ccpa2-stage", "public/fixed-crew/task-view.js",
+    'stageLabel(f.task)', 'STAGE[f.task.stage] ?? f.task.stage'],
+  ["ccpa2-subject", "server/main/fixed-task-actions.ts",
+    'commitSubject(task.plan.scope, action.kind as "checkpoint" | "commit")',
+    'action.kind === "checkpoint" ? `checkpoint: ${task.plan.scope}` : task.plan.scope'],
+  ["ccpa2-recovery", "server/main/task-execution-recovery.ts",
+    'const consumedUnverifiedWorker = consumedWorkerMayReconcile(execution, task);',
+    'const consumedUnverifiedWorker = false;'],
+  ["ccpa2-temp-hygiene", "test/fixed-crew-task-plan.test.ts",
+    "t.after(() => remove(root));", "t.after(() => {});"],
+  ["ccpa2-recovery-git", "server/main/task-execution-recovery.ts",
+    '    && !["checkpoint", "commit", "push", "publish"].includes(run.kind);',
+    '    ;'],
+  ["ccpa2-checkpoint-name", "server/main/fixed-task-actions.ts",
+    'if (action.kind === "checkpoint" && (await run("log", "-1", "--format=%s"))',
+    'if (false && (await run("log", "-1", "--format=%s"))'],
+];

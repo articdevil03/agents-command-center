@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";

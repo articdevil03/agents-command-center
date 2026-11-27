@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs, { mkdirSync, writeFileSync, readFileSync, statSync, utimesSync, unlinkSync, appendFileSync } from "node:fs";

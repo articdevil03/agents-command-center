@@ -98,6 +98,15 @@ test("fixed-crew feature modules are individual server and public entries withou
   assert.throws(() => sourceFiles(root), /fixed-crew\/orphan\/hidden/);
 });
 
+test("workflow-gates modules stay individual entries and unknown nested folders fail loudly", () => {
+  const root = scratchDir();
+  plant(root, { "server/workflow-gates/catalog.ts": "catalog\r\n", "public/top.js": "top\n" });
+  assert.deepEqual(sourceFiles(root), ["public/top.js", "server/workflow-gates/catalog.ts"]);
+  assert.equal(sourceText("server/workflow-gates/catalog.ts", root), "catalog\n");
+  plant(root, { "server/workflow-gates/orphan/hidden.ts": "unknown\n" });
+  assert.throws(() => sourceFiles(root), /workflow-gates\/orphan\/hidden/);
+});
+
 test("real repo: an independent walk of server/ and public/ finds every file's text inside its logical entry, and every entry is listed", () => {
   const walk = (dir: string): string[] => readdirSync(fileURLToPath(new URL(`../${dir}`, import.meta.url)), { withFileTypes: true })
     .flatMap((entry) => (entry.isDirectory() ? walk(`${dir}/${entry.name}`) : /\.(ts|js|mjs)$/.test(entry.name) ? [`${dir}/${entry.name}`] : []));
@@ -106,7 +115,7 @@ test("real repo: an independent walk of server/ and public/ finds every file's t
   const entries = new Set<string>();
   for (const file of physical) {
     const parts = file.split("/");
-    const entry = parts.length === 2 || (["fixed-crew", "first-run"].includes(parts[1]) && parts.length === 3) ? file : parts[1] === "app" ? "public/app.js" : parts[1] === "main" ? "server/index.ts" : `server/${parts[1]}.ts`;
+    const entry = parts.length === 2 || (["fixed-crew", "first-run", "workflow-gates", "work-rules", "gates", "memory"].includes(parts[1]) && parts.length === 3) ? file : parts[1] === "app" ? "public/app.js" : parts[1] === "main" ? "server/index.ts" : `server/${parts[1]}.ts`;
     entries.add(entry);
     let text = repoFile(file);
     if (entry === "public/app.js" && parts.length > 2) text = text.slice(text.indexOf("\n", text.indexOf('"use strict";')) + 1);
@@ -115,8 +124,8 @@ test("real repo: an independent walk of server/ and public/ finds every file's t
   }
   console.log(`source scan: ${physical.length} physical files, ${entries.size} logical entries`);
   // The page's fixed crew folder is walked too: each of its scripts is its own listed entry (Pack 26 Blocks 2b and 3c).
-  assert.deepEqual(physical.filter((file) => file.startsWith("public/fixed-crew/")).sort(), ["public/fixed-crew/events.js", "public/fixed-crew/project-dialog.js", "public/fixed-crew/state.js",
-    "public/fixed-crew/task-archive-view.js", "public/fixed-crew/task-events.js", "public/fixed-crew/task-state.js", "public/fixed-crew/task-view.js", "public/fixed-crew/view.js"]);
+  assert.deepEqual(physical.filter((file) => file.startsWith("public/fixed-crew/")).sort(), ["public/fixed-crew/events.js", "public/fixed-crew/process-recovery.js", "public/fixed-crew/project-dialog.js", "public/fixed-crew/state.js",
+    "public/fixed-crew/task-archive-view.js", "public/fixed-crew/task-continuation.js", "public/fixed-crew/task-events.js", "public/fixed-crew/task-state.js", "public/fixed-crew/task-view.js", "public/fixed-crew/view.js"]);
   assert.ok(physical.length >= 40, `control: the walk found only ${physical.length} files`);
 });
 

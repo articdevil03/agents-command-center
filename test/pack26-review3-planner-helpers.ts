@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
 import { run4Fixture } from "./pack26-review1-run4-helpers.ts";
 import { fixedDependencies } from "./round2-fixed-deps.ts";

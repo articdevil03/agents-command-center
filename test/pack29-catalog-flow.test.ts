@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -16,6 +17,7 @@ import { firstRunPath } from "../server/first-run/state.ts";
 import { initializeWorkspaceRecovery } from "../server/fixed-crew/recovery.ts";
 import { stopLeaderSession } from "../server/main/leader-session.ts";
 import { leaderChoices, toToolStep } from "./pack29-onboarding-page-acp.setup.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 
 const NONE = { claude: [false, null], codex: [false, null], opencode: [false, null] } as const;
 test("Vibe cannot run before uv installation and refreshed prerequisite detection", async () => {
@@ -37,7 +39,7 @@ test("Kimi-only and Qwen-only: real Install click, handler, service, native fake
   if (skipped(t)) return;
   assert.ok(CLI_CATALOG.length > 0);
   assert.ok(CLI_CATALOG.every((entry) => entry.leader.qualified === false), "no vendor has been qualified by fake installation");
-  await withPage(async ({ ev, waitFor, seed }) => {
+  await withPage(async ({ ev, waitFor, seed, work }) => {
     await showFirstRun(ev, seed, NONE);
     await toToolStep(ev, "C:\\work\\Flow");
     for (const id of ["kimi", "qwen"] as const) {
@@ -93,10 +95,11 @@ test("Kimi-only and Qwen-only: real Install click, handler, service, native fake
         api.state.setCliRunner(async () => ({ code: 1, stdout: "", stderr: "not a git repo" }));
         const peer = fakeAcp(); api.state.setAcpSpawn(peer.spawn);
         api.state.setFolderActivity({ watchFolders() {}, noteSession() {} } as any);
-        const completed = await fx.dispatch({ type: "completeFirstRun", requestId: `setup-${id}`, name: `Flow ${id}`, folder: fx.data, cli: kind, acpConsent: true });
+        const completed = await fx.dispatch({ type: "completeFirstRun", requestId: `setup-${id}`, name: `Flow ${id}`, folder: work, cli: kind, acpConsent: true });
         assert.equal(completed.type, "actionResult", J(completed));
         assert.equal(peer.launches.length, 0, "installation, registration and setup start no ACP session");
         const tab = api.state.workspaces.projects.at(-1)!.tabs[0];
+        disableFixtureCrewOnly(api.state.dataRoot, [tab.id]);
         try { const leader = api.createTabLeader(tab.id); leader.send("harmless fake first chat"); await peer.connected(); }
         finally { stopLeaderSession(tab.id); api.state.setAcpSpawn(undefined); }
         assert.equal(peer.launches.length, 1);

@@ -1,12 +1,10 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
-import { setEnv } from "./temp-root.ts";
-import { removeCandidate } from "../server/settings/opencode/paths.ts";
+import { scratchDir, setEnv } from "./temp-root.ts";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "cc-p3-folders-")));
+const root = scratchDir("cc-p3-folders-");
 function directory(...parts: string[]): string {
   const path = join(root, ...parts); mkdirSync(path, { recursive: true }); return path;
 }
@@ -20,7 +18,7 @@ const restore = setEnv({ HOME: home, USERPROFILE: home, APPDATA: roaming, LOCALA
   SystemRoot: windows, windir: windows, ProgramFiles: programs, "ProgramFiles(x86)": programs,
   ProgramW6432: programs, PATH: "", CLAUDE_CLI_PATH: undefined,
   CC_DATA_DIR: data, CC_TEST_FORCE_PACKAGED: "1", CC_TEST_FAKE_CLI: "1" });
-after(async () => { restore(); await removeCandidate(root); });
+after(() => { restore(); });
 const { fixedProject, fixedTab, fixedWorkspaces } = await import("./fixed-server-fixture.ts");
 const config = await import("../server/config.ts");
 const state = await import("../server/main/state.ts");
@@ -34,6 +32,8 @@ const { ChatStore } = await import("../server/chat-store.ts");
 const { RequestsStore } = await import("../server/requests.ts");
 const cli = await import("../server/leader-common/cli-path.ts");
 const { validateFolderPath } = await import("../server/main/workspace.ts");
+const { createGateStore } = await import("../server/workflow-gates/store.ts");
+const { GATE_CATALOG } = await import("../server/workflow-gates/catalog.ts");
 let sequence = 0;
 function setup(pending = false) {
   state.tabs.clear(); state.clients.clear(); state.activeLeaderTurns.clear(); state.runContexts.clear();
@@ -51,6 +51,9 @@ function setup(pending = false) {
   writeFileSync(config.workspacesPath, JSON.stringify(state.workspaces));
   writeFileSync(first.firstRunPath, JSON.stringify({ version: 1, status: pending ? "pending" : "complete", createdAt: "2026-01-01T00:00:00.000Z" }));
   recovery.initializeWorkspaceRecovery(config.defaultWorkspaces);
+  if (pending) createGateStore(data).setGlobalDefault("crew-only", false, {
+    confirmed: true, consequence: GATE_CATALOG.find((gate) => gate.id === "crew-only")!.offConsequence,
+  });
   const replies: any[] = [];
   const socket = { readyState: 1, bufferedAmount: 0, send(raw: string) { replies.push(JSON.parse(raw)); } } as any;
   state.clients.add(socket);
@@ -70,7 +73,7 @@ const broad = [home, dirname(home), appData, roaming, local, parse(root).root, w
 function admission(type: string, folder: string) {
   if (type === "completeFirstRun") return { type, name: "My Project", folder, cli: "codex" };
   if (type === "addProject") return { type, id: "new-project", name: "New project", folder, fixedCrewVersion: 1, autoAssign: true };
-  if (type === "addTab") return { type, projectId: "existing", tabId: "new-tab", folder, fixedCrewVersion: 1, autoAssign: true };
+  if (type === "addTab") return { type, projectId: "existing", tabId: "new-tab", name: "New tab", folder, fixedCrewVersion: 1, autoAssign: true };
   return { type, projectId: "existing", tabId: "existing-development", folder };
 }
 for (const type of ["completeFirstRun", "addProject", "addTab", "changeFolder", "changeProjectFolder"]) {

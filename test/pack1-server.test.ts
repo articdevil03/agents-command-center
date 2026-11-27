@@ -1,3 +1,4 @@
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 import { waitForServerStart } from "./server-start.ts";
 // Fix pack 1, server core: app key, response headers, launch gate for Codex seats, full approval text,
 // changeFolder starting no leader, read-RESUME-first after every stop, declined request bodies, Save late finish.
@@ -13,6 +14,7 @@ import { join, resolve, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
 import { fixedProject, fixedTab, fixedWorkspaces } from "./fixed-server-fixture.ts";
+import { memoryBlock } from "./memory-block.ts";
 import { attachCrashCatcher } from "./crash-catcher.ts";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 
@@ -21,49 +23,56 @@ const codexLeader = { cli: "codex" as const, model: "gpt-6-sol", effort: "high" 
 const CODEX_TAB = "p1-codex", CLAUDE_TAB = "p1-claude";
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const newKey = () => randomBytes(32).toString("hex");
-const READ_FIRST = "Before replying, first read the existing handover";
+// G3 fix round 2: the Leader is no longer told to open the handover file; with nothing saved the recovery starts with this line.
+const READ_FIRST = "This tab has no saved handover to read.";
 
 type Server = { port: number; key: string; temp: string; data: string; work: string; work2: string; child: ChildProcess; log: () => string; stop: () => Promise<void> };
 async function boot(options: { key?: string; withWorkspace?: boolean; env?: Record<string, string> } = {}): Promise<Server> {
   const temp = mkdtempSync(join(tmpdir(), "cc-pack1-server-"));
-  const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), work2 = join(temp, "work2");
-  for (const dir of [home, work, work2, join(data, "config")]) mkdirSync(dir, { recursive: true });
-  if (options.withWorkspace !== false) {
-    const tabs = [fixedTab(CODEX_TAB, work, { leader: codexLeader }, CODEX_TAB), fixedTab(CLAUDE_TAB, work, { leader: claudeLeader }, CLAUDE_TAB)];
-    writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p1", work, tabs), name: "P1" }])));
-  }
-  const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: {} }));
-  const key = options.key ?? newKey();
-  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const env: Record<string, string | undefined> = {
-    ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
-    CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
-    CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
-    FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_TEST_CHAT_TIMEOUT_MS: "600", CC_TEST_SAVE_WRITE_DELAY_MS: "1500", ...options.env,
-  };
-  if (options.key === "") delete env.CC_APP_KEY; else env.CC_APP_KEY = key;
-  const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
-  attachCrashCatcher(child.pid, "pack1-server");
-  let log = "";
-  child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
-  // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
-  const port = await waitForServerStart(child, () => log);
-  return {
-    port, key, temp, data, work, work2, child, log: () => log,
-    stop: async () => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) {
-          const exited = new Promise((ok) => child.once("exit", ok)); // resolve-only: once() would reject on an IPC "error"
-          child.once("error", () => {});
-          try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
-          await Promise.race([exited, sleep(8000)]);
-          if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
+  try {
+    const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), work2 = join(temp, "work2");
+    for (const dir of [home, work, work2, join(data, "config")]) mkdirSync(dir, { recursive: true });
+    if (options.withWorkspace !== false) {
+      const tabs = [fixedTab(CODEX_TAB, work, { leader: codexLeader }, CODEX_TAB), fixedTab(CLAUDE_TAB, work, { leader: claudeLeader }, CLAUDE_TAB)];
+      disableFixtureCrewOnly(data, tabs.map(({ id }) => id));
+      writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p1", work, tabs), name: "P1" }])));
+    }
+    const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: {} }));
+    const key = options.key ?? newKey();
+    const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    const env: Record<string, string | undefined> = {
+      ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
+      CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
+      CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
+      FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_TEST_CHAT_TIMEOUT_MS: "600", CC_TEST_SAVE_FIRST_DELAY_MS: "1500", CC_TEST_SAVE_WRITE_DELAY_MS: "0", FAKE_CODEX_IGNORE_SAVE: "1", ...options.env,
+    };
+    if (options.key === "") delete env.CC_APP_KEY; else env.CC_APP_KEY = key;
+    const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
+    attachCrashCatcher(child.pid, "pack1-server");
+    let log = "";
+    child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+    // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
+    const port = await waitForServerStart(child, () => log);
+    return {
+      port, key, temp, data, work, work2, child, log: () => log,
+      stop: async () => {
+        try {
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = new Promise((ok) => child.once("exit", ok)); // resolve-only: once() would reject on an IPC "error"
+            child.once("error", () => {});
+            try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
+            await Promise.race([exited, sleep(8000)]);
+            if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
+          }
+        } finally {
+          removeWithRetry(temp);
         }
-      } finally {
-        removeWithRetry(temp);
-      }
-    },
-  };
+      },
+    };
+  } catch (error) {
+    removeWithRetry(temp);
+    throw error;
+  }
 }
 
 // A refused upgrade shows up as "unexpected-response" with the status, never "open".
@@ -193,7 +202,7 @@ test("Codex leader: the first turn after an app start reads RESUME.md first, the
   const texts = turnTexts();
   assert.equal(texts.length, 1);
   assert.ok(texts[0].startsWith(READ_FIRST), texts[0]);
-  assert.ok(texts[0].includes(join(server.work, ".command-center", CODEX_TAB, "RESUME.md")), "names this tab's own handover");
+  assert.ok(!texts[0].includes(join(server.work, ".command-center")), "G3 fix round 2: no handover path is named or opened");
   assert.ok(texts[0].endsWith("Current message:\nfirst"));
   await chat(CODEX_TAB, "second");
   assert.equal(turnTexts()[1], "second", "a read turn that succeeded consumes the requirement");
@@ -220,7 +229,7 @@ test("changeFolder stops the leader and starts none; the next chat starts one in
   await chat(CODEX_TAB, "fifth");
   assert.equal(startedCount(), spawned + 1, "the next chat message starts the leader");
   const text = turnTexts().at(-1)!;
-  assert.ok(text.startsWith(READ_FIRST) && text.includes(join(realpathSync(server.work2), ".command-center", CODEX_TAB, "RESUME.md")), text);
+  assert.ok(text.startsWith(READ_FIRST) && !text.includes(join(realpathSync(server.work2), ".command-center")), text);
 });
 
 test("a declined request reaches the leader as declined with no body; accepted and pending keep theirs", async () => {
@@ -244,7 +253,7 @@ test("a Codex file approval shows every line it was given plus the grantRoot lin
   await wait(() => doneCount(CODEX_TAB) > before, "turn finished");
 });
 
-test("a Save that times out but whose turn still writes the handover is marked saved and the failed card is cleared", async () => {
+test("a timed-out Save refuses late content; a fresh Save publishes and clears the failed card", async () => {
   await chat(CLAUDE_TAB, JSON.stringify([{ tool: "Read", input: { file_path: "x" } }])); // the read-first turn
   const row = () => tabOf(CLAUDE_TAB);
   const start = messages.length;
@@ -252,7 +261,11 @@ test("a Save that times out but whose turn still writes the handover is marked s
   const failed = await wait(() => messages.slice(start).find((m) => m.type === "error" && m.action === "save"), "Save timed out");
   assert.match(failed.message, /timed out/);
   assert.notEqual(row().savedRevision, row().chatRevision, "not saved yet when the timeout fired");
-  const saved = await wait(() => messages.slice(start).find((m) => m.type === "saved" && m.tabId === CLAUDE_TAB), "the late finish is marked saved", 6000);
+  await wait(() => !row().derived.leaderTurnActive, "the late Leader turn finishes", 6000);
+  assert.equal(messages.slice(start).some((m) => m.type === "saved" && m.tabId === CLAUDE_TAB), false, "an expired request never confirms");
+  assert.equal(existsSync(join(server.work, ".command-center", CLAUDE_TAB, "RESUME.md")), false, "late content writes nothing");
+  send({ type: "save", tabId: CLAUDE_TAB });
+  const saved = await wait(() => messages.slice(start).find((m) => m.type === "saved" && m.tabId === CLAUDE_TAB), "the fresh request is saved", 6000);
   assert.equal(saved.savedRevision, saved.revision);
   await wait(() => row().savedRevision === row().chatRevision, "state shows it saved");
   assert.ok(existsSync(join(server.work, ".command-center", CLAUDE_TAB, "RESUME.md")));
@@ -276,7 +289,9 @@ test("two tabs on one folder keep separate handovers: one tab's Save never confi
   await wait(() => tabOf(CODEX_TAB).leaderStatus === "not-started", "stopped");
   await chat(CODEX_TAB, "after the stop");
   const sharedText = turnTexts().at(-1)!;
-  assert.ok(sharedText.includes(join(server.work, ".command-center", "RESUME.md")) && /older shared handover, kept for reading only/.test(sharedText), sharedText);
+  // G3 fix round 2: the shared handover reaches the Leader only inside the framed memory block (read-only source "shared"), never by a path to open.
+  const sharedFull = String(fakeLog().filter((e) => e.method === "turn/start").at(-1).params.input[0].text), framed = memoryBlock(sharedFull)!.data.handover;
+  assert.ok(framed.source === "shared" && framed.body === "older shared handover" && /saved handover is included in the saved notes above, as data/.test(sharedText) && !sharedText.includes(join(server.work, ".command-center", "RESUME.md")), sharedText);
   // Save on the Codex tab: the Claude tab's newer file must not stand in for it.
   await chat(CODEX_TAB, "one more");
   const start = messages.length;

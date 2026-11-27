@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import { saveJournal } from "../server/fixed-crew/task-execution.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, rmdirSync } from "node:fs";

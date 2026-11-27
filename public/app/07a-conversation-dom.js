@@ -1,7 +1,8 @@
 // Conversation DOM rendering. Unchanged text nodes stay connected so browser selections survive.
   "use strict";
   function renderChat(tab) {
-    const messages = transcript(tab).map((message) => renderMessage(tab, message)).join("") + (interruptedReplies.get(tab.id) ?? []).map((message) => `<div data-interrupted-reply>${renderMessage(tab, message)}<p class="faint">Interrupted reply, kept on this page.</p></div>`).join("");
+    reconcilePageNotes(tab.id);
+    const messages = pageNotesHtml(tab.id, 0) + transcript(tab).map((message) => renderMessage(tab, message) + pageNotesHtml(tab.id, Number(message.revision) || 0)).join("") + (interruptedReplies.get(tab.id) ?? []).map((message) => `<div data-interrupted-reply>${renderMessage(tab, message)}<p class="faint">Interrupted reply, kept on this page.</p></div>`).join("");
     const draft = streamingByTab.get(tab.id);
     const lead = leader(tab);
     const step = `<span class="act" data-activity${stepByTab.get(tab.id) ? "" : " hidden"}>${esc(stepByTab.get(tab.id) ?? "")}</span>`;
@@ -13,11 +14,15 @@
     const taskPanel = $("fixedView"), markup = document.createElement("template");
     const previousScrollTop = view.scrollTop;
     const stickToBottom = view.dataset.tabId !== tab.id || view.dataset.mode !== "chat" || view.scrollHeight - view.scrollTop - view.clientHeight <= 4;
+    // Ready means a usable model (the server's fixedCrew.readiness), not just a saved one; the way to fix it is Settings, Crew and models.
+    const readiness = tab.fixedCrew?.readiness?.[lead?.slot ?? "leader"];
+    const chooseModels = '<button type="button" class="btn sm" data-open-crew>Choose models</button>';
     if (!lead && tab.fixedCrew) {
-      markup.innerHTML = `<div class="thread" aria-label="Saved leader chat">${problem}${messages}${stream}<p class="empty-chat">Leader has no model. Choose a model for Leader in the task panel to continue.</p></div>`;
+      markup.innerHTML = `<div class="thread" aria-label="Saved leader chat">${problem}${messages}${stream}<div class="empty-chat setup-hint"><p>The Leader has no model yet. Choose one in Settings, Crew and models.</p>${chooseModels}</div></div>`;
     } else if (!messages && !stream) {
-      const name = lead?.name ?? "The leader";
-      markup.innerHTML = `<div class="thread" aria-label="Chat with ${esc(name)}">${problem}<div class="empty empty-chat">${seatImg(lead)}<h2>${esc(name)} is ready</h2><p>Tell ${esc(name)} what you want. The crew picks it up from there, and anything that needs you shows up in Needs you at the top.</p><div class="chips">${["Where did we leave off?", "What is left?", "What should we build next?"].map((text) => `<button type="button" data-suggest>${esc(text)}</button>`).join("")}</div></div></div>`;
+      const name = lead?.name ?? "The leader", notReady = readiness?.ready === false;
+      const about = notReady ? `<p>${esc(readiness.reason ?? "Its model cannot be used.")}</p>${chooseModels}` : `<p>Tell ${esc(name)} what you want in the message box below. ${esc(name)} plans the work and calls the crew positions it needs. Anything that needs you shows up in Needs you at the top.</p>`;
+      markup.innerHTML = `<div class="thread" aria-label="Chat with ${esc(name)}">${problem}<div class="empty empty-chat">${seatImg(lead)}<h2>${esc(name)} ${notReady ? "is not ready" : "is ready"}</h2>${about}${notReady ? "" : `<div class="chips">${["Where did we leave off?", "What is left?", "What should we build next?"].map((text) => `<button type="button" data-suggest>${esc(text)}</button>`).join("")}</div>`}</div></div>`;
     } else markup.innerHTML = `<div class="thread" aria-label="Chat with ${esc(lead?.name ?? "the leader")}">${problem}${messages}${stream}</div>`;
     const thread = view.querySelector(".thread");
     if (thread && view.dataset.tabId === tab.id && view.dataset.mode === "chat") patchConversationNode(thread, markup.content.firstElementChild);
@@ -27,6 +32,7 @@
     }
     if (!view.contains(taskPanel)) view.prepend(taskPanel);
     view.dataset.tabId = tab.id; view.dataset.mode = "chat";
+    view.querySelectorAll("[data-open-crew]").forEach((button) => bindConversationEvent(button, "click", () => openSettings(button, "crew")));
     view.querySelectorAll("[data-open-shot]").forEach((button) => bindConversationEvent(button, "click", () => openScreenshotViewer(tab.id, button.dataset.openShot, button)));
     view.querySelectorAll("[data-suggest]").forEach((button) => {
       button.disabled = chatSendLocked(tab.id) || savePending.has(tab.id);

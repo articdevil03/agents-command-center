@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
 import { FIXED_CREW, type Assignment, type FixedSlot } from "../server/fixed-crew/roster.ts";
 import { fixedState } from "../server/fixed-crew/runtime.ts";

@@ -1,3 +1,4 @@
+import { request, cancel, serviceFixture } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -5,7 +6,6 @@ import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import { CLI_CATALOG } from "../server/settings/cli-catalog.ts";
 import { validateInstallRequest } from "../server/settings/cli-install.ts";
-import { request, cancel, serviceFixture } from "./pack29-cli-install.setup.ts";
 
 test("shutdown preserves disconnected root and waits for every worker result", async () => {
   const text = readFileSync(new URL("../server/index.ts", import.meta.url), "utf8");
@@ -18,7 +18,7 @@ test("shutdown preserves disconnected root and waits for every worker result", a
     const noop = () => {};
     const shutdown = runInNewContext(`(() => { ${stripTypeScriptTypes(text.slice(start, end))}; return shutdown; })()`, {
       settingsService: { cliKeys: { close: () => {} }, models: { close: noop, drain: async () => {} }, installer: { close: noop, drain: async () => true }, login: { close: noop, drain: async () => true } },
-      closeWorkerAdmission: noop, fixedGitOperations: { close: noop, drain: async () => true },
+      closeWorkerAdmission: noop, fixedGitOperations: { close: noop, drain: async () => true }, clearPlannerReportTimers: noop,
       console: { log: noop, error: noop }, folderActivity: { endAllOwn: noop, closeWatchers: noop },
       leadersAndWaitingTurns: () => [], stopLeaderSession: noop, stopAllRunning: noop, drainWorkers: () => worker,
       process: { connected, exit: (code: number) => exits.push(code) },
@@ -163,7 +163,7 @@ test("actual server shutdown waits for installer drain in connected and disconne
       const failed = assert.rejects(pending, /stopped/);
       await new Promise((done) => setImmediate(done));
       const shutdown = runInNewContext(`(() => { ${stripTypeScriptTypes(text.slice(start, end))}; return shutdown; })()`, {
-        settingsService: fx.service, closeWorkerAdmission: nothing, fixedGitOperations: { close: nothing, drain: async () => true },
+        settingsService: fx.service, closeWorkerAdmission: nothing, fixedGitOperations: { close: nothing, drain: async () => true }, clearPlannerReportTimers: nothing,
         console: { log: nothing, error: nothing }, folderActivity: { endAllOwn: nothing, closeWatchers: nothing },
         leadersAndWaitingTurns: () => [], stopLeaderSession: nothing, stopAllRunning: nothing, drainWorkers: async () => true,
         process: { connected, exit: (code: number) => exitCodes.push(code) }, clients: [], wss: { close: nothing },

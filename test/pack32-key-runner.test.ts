@@ -37,10 +37,14 @@ for (const failure of [false, true]) test(`runner independently redacts whole an
   try {
     callbacks.onDelta("Whole: " + KEY + " split: ");
     callbacks.onDelta(KEY.slice(0, 11)); callbacks.onDelta(KEY.slice(11) + " end.");
+    child.stderr.write("stderr secret: " + KEY.slice(0, 9));
+    child.stderr.write(KEY.slice(9) + "\n");
     if (failure) child.emit("error", new Error("Synthetic spawn " + KEY)); else child.emit("close", 0);
     assert.equal(runner.isRunning(run.runId), false);
     assert.equal(statuses.at(-1), failure ? "failed" : "done");
     const persisted = readFileSync(log, "utf8");
+    assert.doesNotMatch(persisted, /stderr secret:/, "ACP stderr stays private to its adapter");
+    assert.doesNotMatch(output.join(""), /stderr secret:/, "ACP stderr never reaches the UI");
     for (const text of [persisted, output.join("")]) { assert.equal(text.includes(KEY), false); assert.match(text, /Whole: \[hidden\] split: \[hidden\] end\./); }
     if (failure) assert.match(persisted, /spawn error.*\[hidden\]/);
   } finally {

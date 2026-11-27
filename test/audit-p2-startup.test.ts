@@ -1,3 +1,4 @@
+import { assertReleasedChatAdmission } from "./audit-p2-startup-chat.ts";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,7 +16,7 @@ import { attachCrashCatcher } from "./crash-catcher.ts";
 import { RequestsStore } from "../server/requests.ts";
 import { stopChromeTree } from "./chrome-stop.ts";
 import { taskFixture } from "./pack18-editor-task-fixture.ts";
-
+import { readFileWithRetry } from "../server/safe-file.ts";
 const roots: string[] = [];
 function scratch() { const root = fs.mkdtempSync(join(tmpdir(), "cc-p2-startup-")); roots.push(root); return root; }
 function clean(path: string): void {
@@ -246,7 +247,7 @@ test("authenticated recovery reopens damaged-brake workspace with a durable hold
   const taskBytes = JSON.stringify(taskFixture(root, tabId, "interrupted"));
   const journalBytes = JSON.stringify({ version: 1, activeExecutionId: "build1", executions: [{ id: "build1", tabId, taskId: "task-one", planVersion: 1,
     role: "coder", selectedSlot: "coder", selectionReason: "Unresolved build", assignment: { cli: "codex", model: "gpt-6.1-sol", effort: "medium" },
-    kind: "build", status: "interrupted", processEnded: false, consumed: false, logPath: null }] });
+    kind: "build", status: "interrupted", processEnded: false, consumed: false, logPath: null }] }, null, 2) + "\n";
   fs.writeFileSync(join(root, "tasks", `${tabId}.json`), taskBytes); fs.writeFileSync(join(root, "executions", `${tabId}.json`), journalBytes);
   const server = await boot(root); let c: Awaited<ReturnType<typeof client>> | undefined;
   try {
@@ -290,9 +291,8 @@ test("authenticated recovery reopens damaged-brake workspace with a durable hold
     const released = JSON.parse(fs.readFileSync(path, "utf8")), prior = JSON.parse(before);
     delete prior.recoveryHold; assert.deepEqual(released, prior);
     const afterRelease = next.messages.length;
-    next.send({ type: "chat", tabId, text: "check released admission" });
-    const reply = await next.wait((m) => m.type === "error" || m.type === "chatError", afterRelease);
-    assert.doesNotMatch(reply.message, /Launch safety is held/);
+    next.send({ type: "chat", tabId, text: "check released admission", confirmBusy: true });
+    await assertReleasedChatAdmission(next, tabId, afterRelease);
     assert.equal(fs.readFileSync(join(root, "tasks", `${tabId}.json`), "utf8"), taskBytes);
     assert.equal(fs.readFileSync(join(root, "executions", `${tabId}.json`), "utf8"), journalBytes);
   } finally { next?.close(); await again.stop(); }
@@ -344,7 +344,7 @@ test("real task page offers recovery, sends the authenticated action, and displa
     const portPath = join(profile, "DevToolsActivePort"), deadline = Date.now() + 15_000;
     while (!fs.existsSync(portPath) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 30));
     assert.ok(fs.existsSync(portPath), "Chrome opened its isolated debugging port");
-    const port = Number(fs.readFileSync(portPath, "utf8").split("\n")[0]);
+    const port = Number(readFileWithRetry(portPath).toString("utf8").split("\n")[0]);
     const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((res) => res.json()) as any[];
     const target = targets.find((item) => item.type === "page"); assert.ok(target, "Chrome exposes the test page");
     socket = new WebSocket(target.webSocketDebuggerUrl); await once(socket, "open");

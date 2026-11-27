@@ -65,3 +65,16 @@ export function replaceFile(from: string, to: string): void {
     }
   }
 }
+
+// Yield between locked-file attempts so readers can close and app cancellations can run.
+// Revalidate immediately before the synchronous rename: no app event can intervene.
+export async function replaceFileAsync(from: string, to: string, beforeAttempt: () => void): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    beforeAttempt();
+    try { renameSync(from, to); return; }
+    catch (error) {
+      if (!["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "") || attempt === replaceDelays.length) throw error;
+      await new Promise<void>((done) => setTimeout(done, replaceDelays[attempt]));
+    }
+  }
+}

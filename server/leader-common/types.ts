@@ -18,6 +18,8 @@ export type LeaderHandle = {
   getPermissionMode: () => string;
   // True while the CLI cannot take a new permission mode (a Codex turn already runs on the old policy).
   modeLocked?: () => boolean;
+  // Can apply Plan while a turn is waiting on an owner card, after denying that card.
+  planWhileApprovalPending?: boolean;
   // What the leader's CLI process is doing, also after stop: running = not seen to exit; killFailed = a kill of it could not be confirmed.
   // recheck: retries the exit sweep of descendants that could not be stopped.
   process?: () => { running: boolean; killFailed: boolean; recheck?: () => Promise<void> };

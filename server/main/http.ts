@@ -9,9 +9,11 @@ import { isAllowedOrigin, isAllowedHost, isWithinDir, hasValidAppKey } from "../
 import { listSeatRuns, readTail, parseOutcome, HISTORY_FULL_MAX_BYTES, type HistoryEntry, type Outcome } from "../history.ts";
 import { isSafeRequestId } from "../chat-store.ts";
 import {
-  FILE_EXTENSIONS, FILE_MAX_BYTES, IMAGE_MAX_BYTES, avatarDir, dataRoot, describeError, leaderBridge, publicDir, scratchDir, settingsService,
+  FILE_EXTENSIONS, FILE_MAX_BYTES, IMAGE_MAX_BYTES, avatarDir, describeError, leaderBridge, publicDir, settingsService,
 } from "./state.ts";
-import { inAvatars, inScratch } from "./uploads.ts";
+import { inAvatars, inScratch, uploadScratchFolder } from "./uploads.ts";
+import { attachmentName, imageSignatureMatches } from "./attachment-metadata.ts";
+import { handleMemoryExport } from "./memory-export.ts";
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ...IMAGE_EXT_TO_MIME, ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2" };
 const OUTCOME_PEEK_BYTES = 512;
@@ -148,12 +150,14 @@ async function dispatchHttpRequest(req: IncomingMessage, res: ServerResponse): P
     try {
       const body = await readBody(req, IMAGE_MAX_BYTES);
       if (!body.length) { endUpload(400, "image body is empty"); return; }
-      const imageDataRoot = realpathSync(dataRoot);
-      const imageScratchDir = realpathSync(scratchDir);
-      if (!isWithinDir(imageScratchDir, imageDataRoot)) throw new Error("scratch directory escaped data root");
+      if (!imageSignatureMatches(body, mime)) { endUpload(415, "Image bytes do not match the declared image type"); return; }
+      const rawName = req.headers["x-file-name"];
+      let name: string | undefined;
+      try { if (rawName !== undefined) name = attachmentName(decodeURIComponent(String(rawName))); } catch { /* Invalid display metadata does not reject image bytes. */ }
+      const imageScratchDir = uploadScratchFolder();
       const path = join(imageScratchDir, `paste-${randomUUID()}.${extension}`);
       await writeFile(path, body, { flag: "wx" });
-      endUpload(200, "Image uploaded", { path });
+      endUpload(200, "Image uploaded", { path, ...(name ? { name } : {}) });
     } catch (err) { const message = describeError(err); endUpload(message === "request body too large" ? 413 : 400, message); }
     return;
   }
@@ -161,24 +165,24 @@ async function dispatchHttpRequest(req: IncomingMessage, res: ServerResponse): P
     if (!beginUpload()) return;
     const rawName = req.headers["x-file-name"];
     let filename = "";
-    try { filename = typeof rawName === "string" ? decodeURIComponent(rawName) : ""; } catch { /* invalid encoding is refused below */ }
+    try { filename = typeof rawName === "string" ? decodeURIComponent(rawName) : ""; } catch { /* invalid encoding or metadata is refused below */ }
     const extension = extname(filename).toLowerCase();
-    if (!filename || filename.length > 255 || filename !== basename(filename) || /[\\/\u0000-\u001f\u007f]/.test(filename) || filename.split(/[\\/]+/).includes("..") || !FILE_EXTENSIONS.has(extension)) {
+    if (!filename || filename.length > 255 || filename !== basename(filename) || /[\\/\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(filename) || filename.split(/[\\/]+/).includes("..") || !FILE_EXTENSIONS.has(extension)) {
       endUpload(415, "unsupported or unsafe file name"); return;
     }
     try {
       const body = await readBody(req, FILE_MAX_BYTES);
       if (!body.length) { endUpload(400, "file body is empty"); return; }
       const storedName = `file-${randomUUID()}${extension}`;
-      const fileDataRoot = realpathSync(dataRoot);
-      const fileScratchDir = realpathSync(scratchDir);
-      if (!isWithinDir(fileScratchDir, fileDataRoot)) throw new Error("scratch directory escaped data root");
+      const fileScratchDir = uploadScratchFolder();
       const path = join(fileScratchDir, storedName);
       await writeFile(path, body, { flag: "wx" });
-      endUpload(200, "File uploaded", { path, name: filename });
+      endUpload(200, "File uploaded", { path, name: attachmentName(filename.trim().slice(0, 120)) });
     } catch (err) { const message = describeError(err); endUpload(message === "request body too large" ? 413 : 400, message); }
     return;
   }
+  // The Memory export is a POST so it needs the app key like every other non-GET route; it only reads.
+  if (req.method === "POST" && url.pathname === "/api/memory-export") { await handleMemoryExport(req, res); return; }
   if (req.method === "GET" && url.pathname === "/api/paste-image") {
     const requested = url.searchParams.get("path");
     if (!requested) { res.writeHead(400); res.end("missing image path"); return; }

@@ -1,3 +1,5 @@
+import "./pack-b-isolation.ts";
+import { passAuditState } from "../server/fixed-crew/task-pass-audit.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixedServer, modules, fixedTab, dataDir, assignment } from "./fixed-crew-execution-helpers.ts";
@@ -8,6 +10,7 @@ import { assertFixedTaskAction } from "../server/main/fixed-task-actions.ts";
 import { plan } from "./fixed-crew-execution-helpers.ts";
 import { scratchDir, setEnv } from "./temp-root.ts";
 import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 test("FCXT old leader instance has no authority even for status and cannot choose its own actor", async () => {
@@ -74,7 +77,12 @@ test("FCXT real tool route requires Planner report and owner approval before a w
 });
 
 test("FCXT high-risk lifecycle triages a report, requires final, and consumes checkpoint and shipping button reservations once", { timeout: 120_000 }, async () => {
-  const f = await fixedServer({ high: true, git: true, shipping: ["commit", "push"], assignments: { reviewer2: { cli: "claude", model: "claude-sonnet-5-5[1m]", effort: "medium" } } });
+  const f = await fixedServer({ high: true, git: true, shipping: ["commit", "push"], env: { PATH: process.env.PATH! },
+    extra({ work }) {
+      // Shipping discovery uses real metadata; only the action commands are faked.
+      const git = (...args: string[]) => execFileSync("C:/Program Files/Git/cmd/git.exe", ["-C", work, ...args], { windowsHide: true, stdio: "pipe" });
+      git("init", "-b", "main"); git("remote", "add", "origin", "https://example.invalid/repo");
+    }, assignments: { reviewer2: { cli: "claude", model: "claude-sonnet-5-5[1m]", effort: "medium" } } });
   try {
     const button = async (action: string) => {
       const requestId = `button-${action}`, before = f.c.messages.length;
@@ -84,7 +92,15 @@ test("FCXT high-risk lifecycle triages a report, requires final, and consumes ch
       await f.c.wait(() => f.c.messages.slice(before).find((m) => m.type === "chatDone"), "leader receives reservation");
       return reply.executionId;
     };
-    await f.planning(); await f.approve(); f.worker({ write: "after!" });
+    await f.tool("get_fixed_task"); // Start the fixture Leader before direct tool control.
+    f.worker({ plan: { ...plan(true), shipping: ["commit", "push"] } });
+    const planning = await f.control("plan-run", { text: "Change the owned file" });
+    await f.ended(planning.runId);
+    const ownerPlanAccepted = await f.tool("accept_planner_report", { expected: null, runId: planning.runId });
+    assert.equal(ownerPlanAccepted.ok, true, ownerPlanAccepted.text);
+    assert.equal(f.task().firstScope, plan().scope, "the actual planning route saves the first plan's scope when the task is created");
+    assert.equal(f.task().ownerRequest, undefined, "the old field name is never written");
+    await f.approve(); f.worker({ write: "after!" });
     const buildId = await button("build");
     const starts = f.c.tab("fixed").runs.length;
     assert.equal(f.task().executions.filter((e: any) => e.kind === "build").length, 1);
@@ -96,6 +112,12 @@ test("FCXT high-risk lifecycle triages a report, requires final, and consumes ch
     assert.equal((await f.verify(check.value.runId, "focused")).ok, true);
     f.worker({ finding: true }); const review = await f.action("review"); assert.equal(review.ok, true, review.text);
     assert.equal(review.value.selectedSlot, "reviewer2", "select the eligible assigned different-company reviewer");
+    const actual = f.c.tab("fixed").fixedCrew.actualReviews.find((entry: any) => entry.executionId === review.value.runId);
+    assert.equal(actual.basis, "actual");
+    assert.equal(actual.reviewerSlot, "reviewer2");
+    assert.equal(actual.reviewer.model, "claude-sonnet-5-5[1m]");
+    assert.ok(actual.writers.every((writer: any) => writer.status === "different-company"));
+    assert.equal(f.c.tab("fixed").fixedCrew.notices.reviewer1.basis, "configured");
     assert.equal(f.task().seats.reviewer1.cli, "codex", "selection never rewrites preferences or task snapshots");
     await f.ended(review.value.runId); assert.equal((await f.verify(review.value.runId)).ok, true);
     assert.match((await f.action("commit")).text, /triage every finding/);
@@ -104,6 +126,10 @@ test("FCXT high-risk lifecycle triages a report, requires final, and consumes ch
     assert.equal(triage.ok, true, triage.text); await f.ended(triage.value.runId);
     const accepted = await f.tool("accept_planner_report", { expected: f.expected(), runId: triage.value.runId });
     assert.equal(accepted.ok, true, accepted.text); assert.deepEqual(f.task().triage.finding, { outcome: "PASS", reason: "Harmless wording" });
+    assert.match((await f.action("commit")).text, /owner has not reviewed the passed findings/);
+    f.c.send({ type: "submitPassAudit", requestId: "keep-passed", tabId: "fixed", ...f.expected(), digest: passAuditState(f.task()).digest, fixIds: [] });
+    const audit = await f.c.wait(() => f.c.messages.find((message) => message.requestId === "keep-passed"), "owner PASS audit");
+    assert.equal(audit.type, "passAudit"); assert.equal(audit.state, "answered");
     assert.match((await f.action("commit")).text, /final review/);
     const checkpointId = await button("checkpoint");
     const checkpoint = await f.action("checkpoint", { reservedExecutionId: checkpointId });
@@ -118,7 +144,11 @@ test("FCXT high-risk lifecycle triages a report, requires final, and consumes ch
     assert.equal((await f.action("commit", { reservedExecutionId: commitId })).ok, false, "a consumed reservation cannot repeat Git");
     writeFileSync(join(f.server.temp, "git-options.json"), JSON.stringify({ clean: true }));
     const pushId = await button("push");
-    const pushed = await f.action("push", { reservedExecutionId: pushId });
+    const pushing = f.action("push", { reservedExecutionId: pushId });
+    const consent = await f.c.wait(() => f.c.tab("fixed").pendingApprovals.find((card: any) => card.summary.includes("Approve push to")), "legacy approval requires destination consent");
+    assert.match(consent.summary, /Approve push to https:\/\/example.invalid\/repo, remote origin, branch main from main/);
+    assert.equal((await f.c.request({ type: "answerApproval", tabId: "fixed", approvalId: consent.approvalId, allow: true })).ok, true);
+    const pushed = await pushing;
     assert.equal(pushed.ok, true, pushed.text); assert.equal(pushed.value.runId, pushId);
     assert.equal((await f.verify(pushId)).ok, true);
     assert.equal((await f.action("push", { reservedExecutionId: pushId })).ok, false, "shipping is never replayed");

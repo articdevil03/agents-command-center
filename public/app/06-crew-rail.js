@@ -81,7 +81,7 @@
       const el = document.createElement("div");
       el.className = "tab"; el.dataset.tabId = item.id; el.title = `${item.name}${marker ? ` · ${marker.label}` : ""}`;
       el.setAttribute("role", "tab"); el.setAttribute("aria-controls", "stage"); el.setAttribute("aria-selected", String(selected)); el.tabIndex = selected ? 0 : -1;
-      el.innerHTML = `<span class="tl" title="${esc(item.name)}">${esc(item.name)}</span>${marker ? `<i class="pdot${marker.bad ? " bad" : ""}" role="img" aria-label="${esc(marker.label)}"></i>` : ""}`;
+      el.innerHTML = `<span class="tl" title="${esc(item.name)}">${esc(item.name)}</span>${dupHint(item, "tab")}${marker ? `<i class="pdot${marker.bad ? " bad" : ""}" role="img" aria-label="${esc(marker.label)}"></i>` : ""}`;
       // Every tab keeps its ⋯ (shown on hover for the others), so a background tab can be renamed or removed without opening it. It is the tab's neighbour, not its child.
       const more = document.createElement("button");
       more.type = "button"; more.className = "dots tmore"; more.dataset.moreFor = item.id; more.setAttribute("aria-haspopup", "dialog"); more.setAttribute("aria-expanded", "false");
@@ -95,14 +95,15 @@
     if (focusedMore) tabsBox.querySelector(`.tmore[data-more-for="${CSS.escape(focusedMore)}"]`)?.focus({ preventScroll: true });
     else if (focusedTabId) tabsBox.querySelector(`[data-tab-id="${CSS.escape(focusedTabId)}"]`)?.focus({ preventScroll: true });
     $("addtab").disabled = !project;
-    const selected = tabsBox.querySelector(".tabw.sel");
-    if (selected) requestAnimationFrame(() => { const r = selected.getBoundingClientRect(), b = tabsBox.getBoundingClientRect(); if (r.left < b.left || r.right > b.right) tabsBox.scrollLeft += r.left < b.left ? r.left - b.left - 4 : r.right - b.right + 4; });
+    requestAnimationFrame(() => {
+      tabsBox.querySelector('.tabw.sel')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
   }
   function tabMenu(tab, anchor) {
     const project = findProjectForTab(tab.id);
     const tabBusy = activeTabBusy(tab);
     const items = [
-      { label: "Rename", run: () => renameDialog("Rename tab", tab.name, (name) => send({ type: "renameTab", tabId: tab.id, name }), anchor) },
+      { label: "Rename", run: () => renameDialog("Rename tab", tab.name, (name) => send({ type: "renameTab", tabId: tab.id, name }), anchor, (value) => nameProblem(value, project?.tabs ?? [], "tab", tab.id)) },
       { label: "Change folder", sub: tab.folder, run: () => pickFolder((folder) => send({ type: "changeFolder", tabId: tab.id, folder })) },
       { label: "Crew", sub: tab.id === currentTab()?.id ? "Choose its models in Settings" : "Open the tab to choose its models", run: () => (tab.id === currentTab()?.id ? openSettings(anchor, "crew") : selectTabFromUser(tab.id)) },
       { hr: true },
@@ -114,7 +115,7 @@
   function projectMenu(project, anchor) {
     const busy = project.tabs.some(activeTabBusy);
     const items = [
-      { label: "Rename", run: () => renameDialog("Rename project", project.name, (name) => send({ type: "renameProject", projectId: project.id, name }), anchor) },
+      { label: "Rename", run: () => renameDialog("Rename project", project.name, (name) => send({ type: "renameProject", projectId: project.id, name }), anchor, (value) => nameProblem(value, projects(), "project", project.id)) },
       { label: "Change folder", sub: `New tabs start in ${project.folder}`, run: () => pickFolder((folder) => {
         send({ type: "changeProjectFolder", projectId: project.id, folder });
       }) },
@@ -159,6 +160,7 @@
     if (seat.status === "working" || seat.status === "waiting") return { cls: seat.status, text: task || titleCase(seat.status) };
     if (seatBlocked(tab, seat) && !seat.isLeader) return { cls: "stopped", text: "Launch blocked" };
     if (seat.status === "stopped") return { cls: "stopped", text: task && /round/.test(task) ? task : "Stopped by you" };
+    if (tab.fixedCrew?.readiness?.[seat.slot]?.ready === false && (!seat.status || seat.status === "idle")) return { cls: "idle", text: "Not ready" }; // usable model, not just a saved one
     return { cls: seat.status || "idle", text: seat.status === "done" ? "Finished" : seat.status === "failed" ? "Failed" : "Ready" };
   }
   function seatDot(tab, seat, line) {
@@ -188,7 +190,28 @@
     switcher.dataset.tip = `${crewName}\nClick to choose its models`;
     switcher.title = railWide ? `${crewName}. Choose its models in Settings` : "";
     const viewSeat = viewedSeat(tab), cardSlot = !$("seatPop").hidden ? $("seatPop").dataset.slot : null;
-    tab.crew.forEach((seat, index) => {
+    const seats = tab.fixedCrew && Array.isArray(serverState.fixedCrewDefinitions) ? serverState.fixedCrewDefinitions.map((def) => {
+      const round = def.slot.endsWith("1") ? "odd rounds" : def.slot.endsWith("2") ? "even rounds" : "";
+      const twins = serverState.fixedCrewDefinitions.filter((other) => other.label === def.label).length > 1;
+      const name = twins && round ? `${def.label} · ${round}` : def.label;
+      return tab.crew.find((seat) => seat.slot === def.slot) ?? { slot: def.slot, name, unassigned: true };
+    }) : tab.crew;
+    seats.forEach((seat, index) => {
+      if (seat.unassigned) {
+        const row = document.createElement("div"); row.className = "seat"; row.dataset.seatId = seat.slot;
+        const choose = document.createElement("button"); choose.type = "button"; choose.className = "fx";
+        const reason = tab.fixedCrew.preferences?.[seat.slot]?.source === "user" ? "No model assigned · you cleared it" : "No model assigned";
+        for (const [className, text] of [["fn", seat.name], ["fr", "Not ready"], ["sl", reason], ["sl", "Choose a model"]]) {
+          const line = document.createElement("span"); line.className = className; line.textContent = text; choose.append(line);
+        }
+        const label = `${seat.name} · Not ready · ${reason} · Choose a model`;
+        choose.title = label;
+        const avatar = document.createElement("button"); avatar.type = "button"; avatar.className = "av";
+        avatar.innerHTML = seatImg(seat); avatar.title = label; avatar.setAttribute("aria-label", label);
+        avatar.addEventListener("click", () => openSettings(avatar, "crew"));
+        choose.addEventListener("click", () => openSettings(choose, "crew"));
+        row.append(avatar, choose); box.append(row); return;
+      }
       if (index === 1) { const line = document.createElement("span"); line.className = "csep"; line.setAttribute("aria-hidden", "true"); box.append(line); }
       const live = liveRuns(tab, seat), line = seatLine(tab, seat), dot = seatDot(tab, seat, line), role = seatRole(tab, seat);
       const act = needsYou(tab, seat) ? "need" : line.cls === "working" ? "work" : "";

@@ -1,11 +1,24 @@
 import { readFile, readdir, lstat, realpath, unlink } from "node:fs/promises";
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname, basename } from "node:path";
 import { IMAGE_EXT_TO_MIME } from "../config.ts";
 import { isWithinDir } from "../security.ts";
 import { FILE_EXTENSIONS, FILE_MAX_BYTES, IMAGE_MAX_BYTES, avatarDir, chatStore, dataRoot, scratchDir } from "./state.ts";
 
 const SCRATCH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// Check the typed path before resolving it: resolving first conceals junctions.
+export function uploadScratchFolder(): string {
+  let current = resolve(scratchDir);
+  const root = resolve(dataRoot);
+  if (!isWithinDir(current, root) || current === root) throw new Error("Scratch directory must be inside the data root");
+  while (true) {
+    const info = lstatSync(current);
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error("Scratch upload refuses links or junctions in its folder path");
+    if (current === root) break;
+    current = dirname(current);
+  }
+  return realpathSync(scratchDir);
+}
 // A pasted image or file a saved chat still points at must stay, however old: its name appears in chats/<tab>.jsonl.
 // Returns null when any chat file cannot be read: an unreadable chat may still point at an old upload, so nothing is deleted then.
 async function referencedScratchNames(chatsDir: string, files: string[]): Promise<Set<string> | null> {

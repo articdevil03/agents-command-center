@@ -1,3 +1,4 @@
+import { fixture } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -5,7 +6,6 @@ import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SettingsService } from "../server/settings/service.ts";
 import { createLoginRunner } from "../server/settings/cli-login-runner.ts";
-import { fixture } from "./pack29-cli-install.setup.ts";
 import { loginRoot, loginFixture, until, start, cancel, codexOutput } from "./pack29-cli-login.setup.ts";
 
 test("hidden spawn has safe environment, stdin pipes, absolute shim and no start", async () => {

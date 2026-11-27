@@ -8,10 +8,25 @@
   const RISK = { small: "Small", standard: "Standard", high: "High", unknown: "Unknown" };
   const STAGE = { discussion: "Discussing", planned: "Planned", rough: "Rough in progress", inspected: "Rough ready", polish: "Polishing", checks: "Running checks", review: "In review", fix: "Fixing", final: "Final review", shipping: "Shipping", complete: "Complete", interrupted: "Interrupted" };
   const KIND = FC.TASK_KIND; // task-archive-view.js, loaded first
+  function stageLabel(task) {
+    if (task.archived || task.stage === "complete") return "Complete";
+    if (task.stage === "interrupted") return "Interrupted";
+    const runs = (task.executions ?? []).filter((run) => run.planVersion === task.planVersion).slice().reverse();
+    // assist is a side helper and never changes the task stage label.
+    const liveLabels = { build: "Building", visualCheck: "Visual check", inspect: "Inspecting rough", checkpoint: "Creating checkpoint", publish: "Publishing", rough: "Rough in progress", polish: "Polishing", check: "Running checks", review: "In review", final: "Final review", fix: "Fixing", commit: "Shipping", push: "Shipping" };
+    const live = runs.find((run) => ["running", "reserved"].includes(run.status) && liveLabels[run.kind]);
+    if (live) return liveLabels[live.kind];
+    const doneLabels = { build: "Build done", visualCheck: "Visual check done", checkpoint: "Checkpoint saved", publish: "Published", push: "Pushed", commit: "Committed", final: "Final review done", review: "Review done", check: "Checks done", polish: "Polish done", inspect: "Rough ready", rough: "Rough in progress", fix: "Fix done" };
+    const done = runs.find((run) => run.status === "success" && run.verified && doneLabels[run.kind]);
+    if (done) return ["review", "fix"].includes(done.kind) && task.openFixIds?.length ? "Fixes needed" : doneLabels[done.kind];
+    if (task.stage === "fix" && !runs.some((run) => ["running", "reserved"].includes(run.status))) return task.openFixIds?.length ? "Fixes needed" : "Planned";
+    return STAGE[task.stage] ?? task.stage;
+  }
   const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
   // archive: task-events.js's Finished tasks state; its view (task-archive-view.js) draws it in this same panel.
-  FC.createTaskView = (page, taskState, crewView, archive) => {
+  // extras (Pack A, A5): recovery (process-recovery.js) and continuation (task-continuation.js), drawn above the task itself.
+  FC.createTaskView = (page, taskState, crewView, archive, extras = {}) => {
     const archiveView = FC.createTaskArchiveView(page, crewView);
     let signature = "";
     // The one status region for the visible task panel: mounted (empty) outside the rebuilt subtree, so it is never replaced. Its text
@@ -32,12 +47,13 @@
     const chips = (paths) => { const box = node("div", "fct-chips"); for (const path of paths) box.append(node("span", "fct-chip", path)); return box; };
     const labelOf = (slot) => { const def = crewView.definitions().find((item) => item.slot === slot); return def ? crewView.label(def) : slot; };
     const roleOf = (slot) => crewView.definitions().find((item) => item.slot === slot)?.label ?? slot;
+    const kit = () => ({ node, button, card, labelOf });
 
     // What the server's record says, read the same way everywhere below.
     const revisionOf = (task) => task.revision?.digest ?? "";
     const realFindings = (task) => (task.findings ?? []).filter((finding) => finding.real);
-    const resolved = (task, id) => (task.reviews ?? []).some((review) => review.resolved.includes(id));
-    const openFixes = (task) => realFindings(task).filter((finding) => task.triage?.[finding.id]?.outcome === "FIX" && !resolved(task, finding.id));
+    const resolved = (task, id) => task.triage?.[id]?.outcome === "FIX" && Array.isArray(task.openFixIds) && !task.openFixIds.includes(id);
+    const openFixes = (task) => (task.openFixIds ?? []).map((id) => task.findings.find((finding) => finding.id === id));
     const untriaged = (task) => realFindings(task).filter((finding) => !task.triage?.[finding.id]);
     function reviewLine(task) {
       const waiting = untriaged(task).length, fixes = openFixes(task).length;
@@ -75,7 +91,7 @@
     function outcomeLine(f, kind, card) {
       const outcome = taskState.outcomeOf(f.tab.id, f.task, kind), line = node("p", "fct-status");
       line.dataset.fctStatus = kind;
-      if (outcome?.status === "refused") { line.textContent = `Not approved: ${outcome.message}`; line.dataset.status = "failed"; }
+      if (outcome?.status === "refused") { line.textContent = `${kind === "discard" ? "Not discarded" : "Not approved"}: ${outcome.message}`; line.dataset.status = "failed"; }
       else if (outcome?.status === "done" && f.task.recordRevision < outcome.recordRevision) line.textContent = "The server recorded your answer. Reading the updated task…";
       else if (outcome && outcome.status !== "done") { line.textContent = outcome.message; line.dataset.status = outcome.status === "sending" ? "" : "failed"; }
       card.append(line);
@@ -107,6 +123,7 @@
       const reason = node("p", "fct-reason", `Reason: ${task.reviewPolicy.reason}`);
       line.dataset.fctLine = ""; reason.dataset.fctReason = "";
       box.append(head, line, reason);
+      if (task.source === "leader-supplied") { const source = node("p", "fct-note warn", "Leader-supplied work record: Plan required is OFF, so no Planner report was used."); source.dataset.fctSource = "leader-supplied"; box.append(source); }
       for (const message of sameModel(tab, task)) { const note = node("p", "fct-note warn", message); note.dataset.fctSameModel = ""; box.append(note); }
       if (!f.fresh) box.append(node("p", "fct-note", f.connected ? "Reading the latest record…" : "Shown as last read. Not connected."));
       const more = node("div", "fct-more"); more.id = `fct-more-${tab.id}`; more.hidden = !open; more.setAttribute("role", "region"); more.setAttribute("aria-labelledby", toggle.id);
@@ -162,13 +179,55 @@
 
     function planCard(f) {
       const el = card("", "Plan ready for your approval", "plan");
+      if (f.summary?.planningPending) el.append(node("p", "fct-note", "A newer plan is being written"));
       el.append(node("p", "fct-scope", f.task.plan.scope));
       const blocks = node("ul", "fct-blocks");
       for (const block of f.task.plan.blocks) { const li = node("li"); li.append(node("b", "", block.id), document.createTextNode(` · ${block.scope}`)); blocks.append(li); }
       el.append(blocks, node("p", "fct-faint", "Approving lets the leader start the first step. Nothing starts by itself."));
-      const acts = node("div", "acts"); acts.append(approveButton(f, "plan", "Approve this plan")); el.append(acts);
+      const shipping = taskState.shippingFor(f.tab), editable = taskState.shippingEditable(f.task);
+      el.append(shippingControls(f, editable ? shipping : null));
+      const selected = editable ? shipping?.selected ?? [] : f.task.plan.shipping;
+      const label = !editable ? "Approve plan" : selected.includes("push") ? selected.includes("commit") ? "Approve plan, commit and push" : "Approve plan and push" : selected.includes("commit") ? "Approve plan and commit" : "Approve plan, keep local";
+      const acts = node("div", "acts"), approval = approveButton(f, "plan", label);
+      if (editable && !shipping) approval.disabled = true;
+      acts.append(approval);
+      // Only a plan still awaiting its FIRST approval can be discarded (the server says so with task.discardable).
+      if (f.task.discardable) {
+        const sending = taskState.pending.has(taskState.approvalKey(f.tab.id, f.task.id, f.task.planVersion, "discard"));
+        const discard = button(sending ? "Discarding…" : "Discard this plan", "btn", { fctDiscard: "plan", fctKey: "discard-plan" });
+        discard.disabled = !f.connected || !f.fresh || f.blocked || Boolean(f.summary?.planningPending) || sending;
+        acts.append(discard);
+        if (f.summary?.planningPending) el.append(node("p", "fct-faint", "Discard is available once the new plan is written."));
+      } else if (f.task.discardBlocked) el.append(node("p", "fct-faint", f.task.discardBlocked)); // the server's real reason, instead of a Discard that cannot work
+      el.append(acts);
       outcomeLine(f, "plan", el);
+      outcomeLine(f, "discard", el);
       return el;
+    }
+    function shippingText(kinds, destination, revised = false) {
+      if (kinds.includes("push") && revised) return (kinds.includes("commit") ? "Commit to the current branch when it runs. " : "") + "Push asks you to confirm the destination when it runs.";
+      if (kinds.includes("push")) return `${kinds.includes("commit") ? "Commit and push" : "Push"} to ${destination?.displayUrl ?? "the configured destination"}, remote ${destination?.remote ?? "not recorded"}, branch ${destination?.destinationBranch ?? "not recorded"}`;
+      return kinds.includes("commit") ? `Commit to ${destination?.localBranch ?? "the current branch"}` : "Keep the work local. No commit or push.";
+    }
+    function shippingControls(f, shipping) {
+      const box = node("fieldset", "fct-shipping"); box.append(node("legend", "", "What ships"));
+      if (!shipping) {
+        box.append(node("p", "", taskState.shippingEditable(f.task) ? "Reading shipping choices. Refresh the task if unavailable." : shippingText(f.task.plan.shipping, f.task.plan.shippingDestination, f.task.planVersion > 1)));
+        return box;
+      }
+      const { offer, selected } = shipping;
+      const choices = [["local", "Keep the work local. No commit or push."]];
+      if (offer.commit) choices.push(["commit", `Commit to ${offer.branch ?? "detached HEAD"}`]);
+      if (offer.push && offer.commit) choices.push(["push", shippingText(["commit", "push"], offer.destination)]);
+      for (const [value, text] of choices) {
+        const row = node("div", "fct-shipping-choice"), input = node("input"), label = node("label", "", text);
+        input.type = "radio"; input.name = `shipping-${f.tab.id}`; input.id = `shipping-${f.tab.id}-${value}`; input.value = value;
+        input.dataset.fctShipping = ""; input.dataset.fctKey = `shipping-${value}`; label.htmlFor = input.id;
+        input.checked = value === (selected.includes("push") ? "push" : selected.includes("commit") ? "commit" : "local");
+        input.disabled = !enabled(f, "plan"); row.append(input, label); box.append(row);
+      }
+      if (!offer.push) box.append(node("p", "fct-faint", offer.unavailable ?? "Push destination is unavailable"));
+      return box;
     }
     function roughCard(f) {
       const { task } = f, el = card("", "Rough ready for your look.", "rough");
@@ -194,7 +253,11 @@
         return el;
       }
       if (!taskState.scopeApproved(task)) return planCard(f);
-      if (task.stage === "inspected" && !taskState.roughApproved(task)) return roughCard(f);
+      if (taskState.roughReady(task) && !taskState.roughApproved(task)) return roughCard(f);
+      if (task.plan.visibleWork && task.stage === "rough" && task.roughRevision === revisionOf(task)
+        && runsOf(task, "visualCheck").length && !taskState.roughReady(task)) {
+        return card("", "The Leader still has to inspect the rough. The Approve rough button appears after that. Write 'go on' if nothing happens.", "rough-wait");
+      }
       if (openFixes(task).length) {
         const el = card("stop", "Fixes are still open", "fixes");
         el.append(node("p", "", `${plural(openFixes(task).length, "accepted fix is", "accepted fixes are")} not resolved yet. A fresh review checks the fixes before anything ships.`));
@@ -202,14 +265,20 @@
         return el;
       }
       if (reviewStale(task)) return card("", "Files changed since this review. A new check is needed.", "stale");
+      const progress = stageLabel(task);
+      // Right after Approve rough the confirmation stays until a later kind of run (polish, checks, review...) starts; then the stage follows.
+      const pastRough = (task.executions ?? []).some((run) => run.planVersion === task.planVersion && !["rough", "visualCheck", "inspect", "assist"].includes(run.kind));
+      const keepApproval = taskState.roughApproved(task) && !pastRough;
+      if (!keepApproval && !["Planned", "Rough ready", "Rough in progress"].includes(progress)) return card("ok", progress, "progress");
       if (taskState.roughApproved(task)) {
         const el = card("ok", "Rough approved", "rough-approved");
-        el.append(node("p", "", "Polish and review can start. The leader runs the next step."));
+        el.append(node("p", "", taskState.outcomeOf(f.tab.id, task, "rough")?.message || "Rough approval saved. If the Leader is idle, write to the Leader to continue."));
         outcomeLine(f, "rough", el);
         return el;
       }
       const el = card("ok", "Plan approved", "plan-approved");
-      el.append(node("p", "", "Nothing starts by itself. The leader runs the next step."));
+      el.append(node("p", "fct-shipping", shippingText(task.plan.shipping, task.plan.shippingDestination, task.planVersion > 1)));
+      el.append(node("p", "", taskState.outcomeOf(f.tab.id, task, "plan")?.message || "Plan approval saved. If the Leader is idle, write to the Leader to continue."));
       return el;
     }
     function notes(f) {
@@ -226,10 +295,12 @@
     function body(f) {
       const { tab, summary } = f, out = [], browsing = archive.of(tab.id)?.mode ?? "current";
       const head = node("div", "fct-head");
-      const title = tab.fixedCrew.unavailable ? "Fixed crew" : browsing !== "current" ? tab.name : f.task ? `Task · ${STAGE[f.task.stage] ?? f.task.stage}` : "Task";
+      const title = tab.fixedCrew.unavailable ? "Fixed crew" : browsing !== "current" ? tab.name : f.task ? `Task · ${stageLabel(f.task)}` : "Task";
       head.append(node("span", "fct-ttl", title));
       const models = button("Choose models in Settings", "btn sm", { fctKey: "settings" }); models.id = "fcWorkSettings";
       head.append(models); out.push(head);
+      const offGates = window.CC_GATES?.offBadges(tab, page.state);
+      if (offGates) out.push(offGates);
       const recovery = FC.launchSafetyRecovery;
       if (recovery?.required || recovery?.held) {
         const safety = card("stop", "Launch safety needs attention", "launch-safety");
@@ -253,6 +324,7 @@
       }
       if (browsing !== "current") return [...out, archiveView.render(tab, archive.of(tab.id), f)];
       out.push(archiveView.entry(), ...notes(f));
+      for (const part of [extras.recovery?.render(tab, kit()), extras.continuation?.render(tab, kit())]) if (part) out.push(part); // also before a first task exists
       if (summary?.blocked) {
         const el = card("stop", "This task is blocked", "blocked");
         el.append(node("p", "fct-reason", String(summary.notice ?? "The server could not read this task.")), node("p", "fct-faint", "Nothing runs until it is fixed. Check the crew in Settings or ask the leader."));
@@ -263,7 +335,9 @@
         return [...out, el];
       }
       if (!f.task) return [...out, node("p", "fct-empty", f.connected ? "Reading the task…" : "The task is read when Command Center reconnects.")];
-      return [...out, actionCard(f), decision(f)]; // what needs the owner first, so an open decision never pushes it out of view
+      const audit = extras.passAudit?.render(tab, kit(), f.task); // Pack B: the owner's PASS audit comes before the other cards
+      const rules = FC.rulesNode(f.task);
+      return [...out, ...(audit ? [audit] : []), actionCard(f), ...(rules ? [rules] : []), decision(f)]; // what needs the owner first, so an open decision never pushes it out of view
     }
 
     // A fixed tab's panel is drawn over its leader's chat; a legacy tab never shows it.
@@ -273,9 +347,10 @@
       view.hidden = !fixed || (!show && !tab.fixedCrew.unavailable);
       if (view.hidden) { signature = ""; announce("", null); return; }
       const f = facts(tab), task = f.task;
-      const keys = task ? ["plan", "rough"].map((kind) => [taskState.outcomeOf(tab.id, task, kind), taskState.pending.has(taskState.approvalKey(tab.id, task.id, task.planVersion, kind))]) : [];
-      const next = JSON.stringify([tab.id, f.summary, f.requestId, f.fresh, f.connected, f.error, keys, task ? taskState.expanded.has(taskState.panelKey(tab.id, task.id, task.planVersion)) : false,
-        tab.fixedCrew.preferences, tab.fixedCrew.notices, tab.fixedCrew.unavailable, tab.fixedCrew.notice, FC.launchSafetyRecovery, crewView.definitions().length, tab.name, archive.signature(tab.id)]);
+      const keys = task ? ["plan", "rough", "discard"].map((kind) => [taskState.outcomeOf(tab.id, task, kind), taskState.pending.has(taskState.approvalKey(tab.id, task.id, task.planVersion, kind))]) : [];
+      const next = JSON.stringify([tab.id, f.summary, f.requestId, f.fresh, f.connected, f.error, keys, task && taskState.shippingFor(tab), task ? taskState.expanded.has(taskState.panelKey(tab.id, task.id, task.planVersion)) : false,
+        tab.fixedCrew.preferences, tab.fixedCrew.notices, tab.fixedCrew.unavailable, tab.fixedCrew.notice, FC.launchSafetyRecovery, crewView.definitions().length, tab.name, archive.signature(tab.id),
+        tab.derived?.leaderTurnActive, tab.offGates, tab.recoveryRuns, tab.leaderContinuations, tab.recoveryUnavailable, page.state?.selectedTabId, extras.recovery?.signature(), extras.continuation?.signature(), extras.passAudit?.signature()]);
       if (next === signature && view.firstElementChild) return;
       signature = next;
       const scroll = page.$("view"), focused = document.activeElement?.closest?.("#fixedView") ? document.activeElement.dataset.fctKey : null, top = scroll.scrollTop;

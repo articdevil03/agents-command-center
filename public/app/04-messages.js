@@ -4,6 +4,9 @@
     if (message.type === "cliLoginState") { cliLoginUi?.onEvent(message); renderAll(); return; } // private to this page (public/first-run/login.js)
     // A reply only the fixed crew understands (public/fixed-crew/events.js) ends here; its saves and refusals go on through the handling below.
     if (fixedCrewUi?.onMessage(message)) { if (!$("setModal").hidden) renderSettings(); return; }
+    if (gatesUi?.onMessage(message)) { if (!$("setModal").hidden) renderSettings(); return; } // Settings, Gates (public/gates/settings.js)
+    if (window.CC_WORK_RULES?.route(message)) { renderAll(); return; } // Work rules editors, the rule-change card, the wizard's checks (public/work-rules/editor.js)
+    if (window.CC_MEMORY?.route(message)) { renderAll(); return; } // Settings, Memory: its own replies and memoryChanged (public/memory/editor.js)
     // Settings "Check again": the server answers its refreshSettings request with an actionResult, or an error, carrying the page's requestId.
     if ((message.type === "actionResult" || message.type === "error") && typeof message.requestId === "string" && refreshState?.status === "running" && refreshState.requestId === message.requestId) {
       refreshState = { status: message.type === "error" ? "failed" : "done", at: Date.now() };
@@ -15,13 +18,20 @@
     }
     if ((message.type === "actionResult" || message.type === "error") && message.action === "answerApproval") {
       const item = [...approvalAnswers.values()].find((item) => item.requestId === message.requestId);
-      if (item) { item.status = message.type === "error" ? "failed" : "done"; item.message = message.message ?? ""; renderToolApproval(); }
+      if (item) { item.status = message.type === "error" ? "failed" : "done"; item.message = message.message ?? ""; noteApprovalAnswer(item, message); renderToolApproval(); }
+      if (message.type === "error") showToast(message.message ?? "That approval was refused");
       return;
     }
     if (message.type === "actionResult") { renderAll(); return; }
     if (message.type === "state") {
       const previous = serverState;
       serverState = message;
+      const restoreTab = reconnectTabId;
+      reconnectTabId = null;
+      if (restoreTab && restoreTab !== message.selectedTabId && findTab(restoreTab)) {
+        send({ type: "selectTab", tabId: restoreTab });
+        return; // Wait for the server to confirm the restored selection before drawing it.
+      }
       for (const item of listedActions()) retireAction(item);
       const listedIds = new Set(listedActions().map((item) => item?.requestId));
       for (const id of pendingActionIds()) {
@@ -32,7 +42,7 @@
       for (const id of seenListedActions) if (!stillPending.has(id)) seenListedActions.delete(id);
       lostActions = new Set();
       const tabIds = new Set(allTabs().map(({ tab }) => tab.id));
-      for (const id of transcripts.keys()) if (!tabIds.has(id)) { transcripts.delete(id); completeTranscripts.delete(id); streamingByTab.delete(id); interruptedReplies.delete(id); transcriptRequests.delete(id); }
+      for (const id of transcripts.keys()) if (!tabIds.has(id)) { transcripts.delete(id); completeTranscripts.delete(id); streamingByTab.delete(id); interruptedReplies.delete(id); transcriptRequests.delete(id); savedStoppedReplies.delete(id); }
       for (const map of [permissionActionResults, requestActionResults, requestFormCleared]) for (const id of map.keys()) if (!tabIds.has(id)) map.delete(id);
       const requestKeys = new Set((message.requests ?? []).map((request) => `request-resolve-${request.id}`));
       for (const key of settingsActionResults.keys()) if (key.startsWith("request-resolve-") && !requestKeys.has(key)) settingsActionResults.delete(key);
@@ -63,6 +73,9 @@
       paintStep(message.tabId);
       return;
     }
+    if (message.type === "chatError" && message.message === "leader turn stopped" && !streamingByTab.get(message.tabId) && !savedStoppedReplies.has(message.tabId)) addPageNote(message.tabId, "Stopped before the first reply. Nothing from this reply is in the chat.");
+    if (["chatError", "chatDone", "chatCleared", "chatRestored"].includes(message.type) || message.type === "chatMessage" && message.role === "user") savedStoppedReplies.delete(message.tabId);
+    if (message.type === "chatCleared" || message.type === "chatRestored") pageNotes.delete(message.tabId);
     if (onChatEvent(message)) return;
     if (message.type === "saved") {
       chatInfo(message.tabId, message); savePending.delete(message.tabId); saveStates.delete(message.tabId);
@@ -149,14 +162,14 @@
       const queued = request?.tabId === message.tabId ? request.queueItem : null;
       if (queued) queued.held = true;
       if (request?.tabId === message.tabId) settleChatRequest(request, false);
-      if (message.action === "run" && pendingRun && pendingRun.tabId === message.tabId) { pendingRun = null; runDialogStatus("Another agent is working in this folder.", false); }
+      if (message.action === "run" && pendingRun && pendingRun.tabId === message.tabId) { pendingRun = null; runDialogStatus("Another agent is working in this folder or a related one.", false); }
       if (message.tabId === currentTab()?.id) updateChatLoading(message.tabId);
-      const lines = (Array.isArray(message.items) ? message.items : []).map(folderBusyLine);
+      const lines = (Array.isArray(message.items) ? message.items : []).map((item) => folderBusyLine(item, message.tabId));
       const body = `${lines.join(" ")} Working in the same files can overwrite each other's changes.`;
       // The selected tab is shared server state: if it moved while this warning was open, Continue would resend another tab's draft.
       const again = () => (message.tabId !== currentTab()?.id ? showToast(`${findTab(message.tabId)?.name ?? "That tab"} is no longer selected. Select it and send again.`) : message.action === "run" ? startRun(true) : queued ? goQueued(message.tabId, queued.id, true) : sendChat(true));
-      if (message.tabId !== currentTab()?.id) showToast(`${findTab(message.tabId)?.name ?? "A background tab"}: another agent is working in this folder. Send again to choose.`);
-      else confirmAction({ title: "Another agent is working in this folder", body, ok: "Continue anyway", cancel: "Cancel" }, again, message.action === "run" ? $("runStart") : $("ci"));
+      if (message.tabId !== currentTab()?.id) showToast(`${findTab(message.tabId)?.name ?? "A background tab"}: another agent is working in this folder or a related one. Send again to choose.`);
+      else confirmAction({ title: "Another agent is working in this folder or a related one", body, ok: "Continue anyway", cancel: "Cancel" }, again, message.action === "run" ? $("runStart") : $("ci"));
       renderAll(); return;
     }
     if (message.type === "projectRules") { showToast(message.message); return; } // what happened to the AGENTS.md of a ticked "Work on this project only"
@@ -217,6 +230,7 @@
         const statusId = pendingCreate.kind === "tab" ? "tStat" : "npStat";
         pendingCreate = null;
         $(statusId).textContent = `Not created: ${message.message ?? "the server refused it"}`; $(statusId).classList.add("bad");
+        if (/name/i.test(message.message ?? "")) showFieldError(statusId === "tStat" ? "tNameErr" : "pNameErr", cap(message.message));
         updateCreateButtons();
       }
       // A refused stop frees only its own run: the server answers killRun messages in order and the refusal names no run, so it is the oldest one unanswered.
@@ -277,4 +291,13 @@
     scheduleHeld(item);
     renderUndo(); renderAll(); ensureTicker();
     return id;
+  }
+  // Who answered an approval is said by the page, from your own click: a denial is yours, never left to the model's account of it.
+  // When Plan only is on, an Allowed crew launch is still refused afterwards (server/main/fixed-task-tools.ts): the page says so beside the chat.
+  function noteApprovalAnswer(item, message) {
+    const tab = findTab(item.tabId), what = item.title ? `: ${item.title.replace(/ wants to /, " wanted to ")}` : "";
+    if (message.type === "error") { addPageNote(item.tabId, message.message ?? "That approval was refused."); return; }
+    if (!item.allow) { recordActivity(`You denied this action${what}`, "stopped", item.tabId); addPageNote(item.tabId, `You denied this action${what}.`); renderSide(); return; }
+    recordActivity(`You allowed this action${what}`, "done", item.tabId); renderSide();
+    if (item.tool === "fixed-action" && (tab?.permissionMode ?? serverState?.settings?.permissionModes?.[item.tabId]) === "plan") addPageNote(item.tabId, "You allowed it, but Plan only is on, so this crew work was not started. Switch the tab out of Plan only, then ask the Leader again.");
   }

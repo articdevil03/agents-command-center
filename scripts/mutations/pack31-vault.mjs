@@ -1,6 +1,6 @@
 export const pack31VaultMutations = [
-  ["p31-claude-vault", "server/leader.ts", '...(vaultPath ? { additionalDirectories: [vaultPath] } : {}),', '...(vaultPath ? { additionalDirectories: [] } : {}),'],
-  ["p31-codex-plan-write", "server/leader-codex.ts", 'sandboxPolicy: { type: "readOnly", networkAccess: false }', 'sandboxPolicy: { type: "readOnly", networkAccess: false, writableRoots: vaultPath ? [vaultPath] : [] }'],
+  ["p31-claude-vault","server/leader/claude-options.ts","...(vaultPath ? { additionalDirectories: [vaultPath] } : {}),","...(vaultPath ? { additionalDirectories: [] } : {}),"],
+  ["p31-codex-plan-write","server/leader-codex/crew-policy.ts","sandboxPolicy: { type: \"readOnly\", networkAccess: false }","sandboxPolicy: { type: \"readOnly\", networkAccess: false, writableRoots: vaultPath ? [vaultPath] : [] }"],
   ["p31-opencode-vault", "server/leader-opencode/rules.ts", 'rules.push(...vault);', 'rules.push();'],
   ["p31-opencode-rule-order", "server/leader-opencode/rules.ts", 'const rules: Rule[] = [{ permission: "*", pattern: "*", action: "ask" }];\n  rules.push(...vault);', 'const rules: Rule[] = [...vault, { permission: "*", pattern: "*", action: "ask" }];'],
   ["p31-save-plan-write", "server/main/messages/chat.ts", 'vaultSaveInstruction(vaultCopy, effectiveMode(tabId),', 'vaultSaveInstruction(vaultRoot ? vaultHandoverPath(vaultRoot, location.project.name, location.tab.name) : null, "accept",'],
@@ -12,7 +12,7 @@ export const pack31VaultMutations = [
   ["p31-broad-vault", "server/vault.ts", '!isBroadVault(root) && statSync(root).isDirectory()', 'statSync(root).isDirectory()'],
   ["p31-probe-locked", "server/settings/vault.ts", 'try { unlink(probe); }\n      catch { setTimeout(() => { try { unlink(probe); } catch { /* A unique empty probe may stay locked by a sync tool. */ } }, 100); }', 'unlink(probe);'],
   ["p31-vault-replacement","server/main/leader-turn.ts","if (leaderNeedsVaultReplacement(tabId)) stopLeaderSession(tabId, false, undefined, true);","/* missing next-turn replacement */"],
-  ["p31-codex-vault-roots", "server/leader-codex.ts", '...(vaultPath ? [resolve(vaultPath)] : [])', '...[]'],
+  ["p31-codex-vault-roots","server/leader-codex/crew-policy.ts","...(vaultPath ? [resolve(vaultPath)] : [])","...[]"],
   ["p31-vault-symlink", "server/vault.ts", 'if ((await lstat(component)).isSymbolicLink()) return false;', '/* missing component link guard */'],
   ["p31-vault-hardlink", "server/vault.ts", 'file.isFile() && file.nlink === 1 && file.mtimeMs > startedAt', 'file.isFile() && file.mtimeMs > startedAt'],
   ["p31-settings-readonly", "server/settings/service.ts", 'if (status === "readonly") throw new Error("Command Center can read this folder but cannot save notes here.");', '/* missing readonly refusal */'],

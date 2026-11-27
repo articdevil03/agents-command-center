@@ -60,12 +60,16 @@ test("settings refuses readonly and missing status after directory validation", 
   }
 });
 
-test("slug information loss gets a hash while case and whitespace stay readable", () => {
+test("slug information loss, case and whitespace are deterministic and collision-aware", () => {
   assert.notEqual(vaultSlug("Ünï"), vaultSlug("n"));
   assert.notEqual(vaultSlug("Café"), vaultSlug("Caf"));
   assert.notEqual(vaultSlug("CON."), vaultSlug("CON"));
-  assert.equal(vaultSlug(" My   Project "), "my-project");
-  assert.equal(vaultSlug("MY-PROJECT"), "my-project");
+  assert.notEqual(vaultSlug(" My   Project "), vaultSlug("my-project"));
+  assert.notEqual(vaultSlug("MY-PROJECT"), vaultSlug("my-project"));
+  const names = ["Notes A", "Notes  A", "notes a", "Notes-A", "Notes.A"];
+  assert.equal(new Set(names.map((name) => vaultSlug(name))).size, names.length);
+  for (const name of names) assert.equal(vaultSlug(name), vaultSlug(name), "slug is deterministic");
+  assert.equal(vaultSlug(" My   Project ", true), "my-project", "old destinations remain discoverable");
 });
 
 test("vault verification rejects hardlinks and links that stay inside the vault", async (t) => {

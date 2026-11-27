@@ -1,8 +1,8 @@
+import { scratchDir } from "./temp-root.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { createCliCredentialStore, handleCliCredentialMessage } from "../electron/cli-credentials.js";
@@ -16,7 +16,7 @@ const KEY = "synthetic-replacement-" + randomUUID();
 const connection = catalogProfile(catalogTool("gemini"));
 function fixture(saved = true, missingDirectory = false) {
   // Own exactly this file and directory; refuse to clean up anything unexpected.
-  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "cc-p2-encryption-")));
+  const dir = scratchDir("cc-p2-encryption-");
   const credentialDir = missingDirectory ? join(dir, "missing") : dir;
   const file = join(credentialDir, "gemini.cred");
   if (saved) fs.writeFileSync(file, ORIGINAL);

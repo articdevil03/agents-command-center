@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, withPage, skipped, deliverState, deliver, delay, sentOf, J, type Page } from "./pack18-editor-harness.ts";
@@ -131,7 +132,7 @@ test("FCPROC safety: real tool approvals, Stop and Save send their own messages 
     assert.deepEqual(await sentOf(ev, "stopSeat"), [{ type: "stopSeat", tabId: fixed.id, slot: "leader" }], "the seat's Stop sends stopSeat for that seat");
 
     // Save: the real button, a refusal, a retry and a late success.
-    await show(ev, discovered, `tab.runs=[];tab.derived={...(tab.derived||{}),busy:false}`);
+    await show(ev, discovered, `tab.runs=[];tab.derived={...(tab.derived||{}),busy:false};tab.save={eligible:true,state:"ready",reason:""}`);
     await ev(`document.querySelector("#saveBtn").click();true`);
     await delay(80);
     assert.deepEqual(await sentOf(ev, "save"), [{ type: "save", tabId: fixed.id }], "Save sends its own message");

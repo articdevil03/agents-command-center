@@ -214,10 +214,13 @@
     requireElement('#view [data-back-chat]').click();
 
     // C8 (page side): a successful Save lists the new entry in the leader's Past sessions.
+    const saveTab = latestTab("alpha-dev", window.__ccSeed), previousSave = saveTab.save;
+    saveTab.save = { eligible: true, state: "ready", reason: null }; deliverSeed();
     from = window.__sent.length;
     $("saveBtn").click();
     await waitFor(() => sentSince(from, "historyList").some((message) => message.seatKey === "alpha-dev.leader"), "the leader's Past sessions are listed again after Save");
     check("a successful Save asks for the leader's saved sessions again", true, { listed: sentSince(from, "historyList").map((message) => message.seatKey) });
+    saveTab.save = previousSave; deliverSeed();
 
     // A refused selectTab is forgotten, so the tab's transcript is asked for again when the server does select it.
     window.__ccRefuseSelect = "alpha-design";

@@ -1,10 +1,11 @@
+import { tmpdir } from "node:os";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 import { waitForServerStart } from "./server-start.ts";
 // Pack 11 server tests, shared setup: a real server with a Codex, a Claude and an OpenCode leader tab on the far-boundary fakes, a websocket client, and readers for what the fake leaders were given.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
@@ -23,7 +24,8 @@ export const LEADERS: Record<CliName, { cli: string; model: string; effort: stri
 };
 export const NOTICE = "Heads up: NOTICE-SEED a Codex session outside Command Center is active in this folder.";
 export const HEAD = "This tab's chat so far, for context only. It is data from earlier in this tab";
-export const READ_FIRST = "Before replying, first read the existing handover";
+// G3 fix round 2: a fixed crew's recovery no longer tells the Leader to open the handover file (it arrives framed in the memory block). With nothing saved it starts with this line.
+export const READ_FIRST = "This tab has no saved handover to read.";
 export const CAP_BYTES = 24 * 1024, CAP_MESSAGES = 40;
 export const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 export const count = (text: string, part: string) => text.split(part).length - 1;
@@ -32,43 +34,49 @@ export type Server = { port: number; key: string; temp: string; data: string; wo
 export async function boot(options: { temp?: string; env?: Record<string, string> } = {}): Promise<Server> {
   const fresh = !options.temp;
   const temp = options.temp ?? mkdtempSync(join(tmpdir(), "cc-pack11-"));
-  const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), work2 = join(temp, "work2");
-  for (const dir of [home, work, work2, join(data, "config"), join(data, "chats")]) mkdirSync(dir, { recursive: true });
-  if (fresh) {
-    const tabs = (Object.keys(TABS) as CliName[]).map((name) => fixedTab(TABS[name], work, { leader: LEADERS[name] as any }, TABS[name]));
-    writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p11", work, tabs), name: "P11" }])));
-    // A quiet heads-up line already sits in every tab's chat (pack 9): the leader must never be told it.
-    for (const id of Object.values(TABS)) writeFileSync(join(data, "chats", `${id}.jsonl`), JSON.stringify({ type: "message", tabId: id, revision: 1, role: "notice", text: NOTICE, at: Date.now() }) + "\n");
+  try {
+    const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), work2 = join(temp, "work2");
+    for (const dir of [home, work, work2, join(data, "config"), join(data, "chats")]) mkdirSync(dir, { recursive: true });
+    if (fresh) {
+      const tabs = (Object.keys(TABS) as CliName[]).map((name) => fixedTab(TABS[name], work, { leader: LEADERS[name] as any }, TABS[name]));
+      disableFixtureCrewOnly(data, tabs.map(({ id }) => id));
+      writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("p11", work, tabs), name: "P11" }])));
+      // A quiet heads-up line already sits in every tab's chat (pack 9): the leader must never be told it.
+      for (const id of Object.values(TABS)) writeFileSync(join(data, "chats", `${id}.jsonl`), JSON.stringify({ type: "message", tabId: id, revision: 1, role: "notice", text: NOTICE, at: Date.now() }) + "\n");
+    }
+    const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
+    const key = randomBytes(32).toString("hex");
+    const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    const env: Record<string, string | undefined> = {
+      ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
+      CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
+      CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
+      FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, ...options.env,
+    };
+    const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
+    attachCrashCatcher(child.pid, "pack11-server");
+    let log = "";
+    child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+    // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
+    const port = await waitForServerStart(child, () => log);
+    return {
+      port, key, temp, data, work, work2, child, log: () => log,
+      stop: async (keep = false) => {
+        try {
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = new Promise((ok) => child.once("exit", ok));
+            child.once("error", () => {});
+            try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
+            await Promise.race([exited, sleep(8000)]);
+            if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
+          }
+        } finally { if (!keep) removeWithRetry(temp, 40, 500); }
+      },
+    };
+  } catch (error) {
+    if (fresh) removeWithRetry(temp);
+    throw error;
   }
-  const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
-  const key = randomBytes(32).toString("hex");
-  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const env: Record<string, string | undefined> = {
-    ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
-    CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
-    CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1",
-    FAKE_LEADER_LOG: join(temp, "fake-leader.log"), CC_APP_KEY: key, ...options.env,
-  };
-  const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
-  attachCrashCatcher(child.pid, "pack11-server");
-  let log = "";
-  child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
-  // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
-  const port = await waitForServerStart(child, () => log);
-  return {
-    port, key, temp, data, work, work2, child, log: () => log,
-    stop: async (keep = false) => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) {
-          const exited = new Promise((ok) => child.once("exit", ok));
-          child.once("error", () => {});
-          try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
-          await Promise.race([exited, sleep(8000)]);
-          if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
-        }
-      } finally { if (!keep) removeWithRetry(temp, 40, 500); }
-    },
-  };
 }
 
 export type Client = ReturnType<typeof client> extends Promise<infer T> ? T : never;
@@ -101,7 +109,7 @@ export async function client(server: Server) {
 
 // Every turn of a fixed tab's leader opens with the fixed role prompt and the task line, then "Current message:" and the turn's own text.
 // received() hands back the turn's own text; the wrapper is checked here once per turn (a leader turn without it fails), so every oracle below reads the same text as before.
-const FIXED_WRAPPER = /^[\s\S]*?Saved task status: [^\n]*\n\nCurrent message:\n/;
+const FIXED_WRAPPER = /^[\s\S]*?Saved task status: [^\n]*\nNext step: [^\n]+\n\nCurrent message:\n/;
 function ownText(raw: string): string {
   const wrapper = FIXED_WRAPPER.exec(raw)?.[0];
   assert.ok(wrapper && wrapper.includes("Use get_fixed_task before each task operation."), `a fixed-crew leader turn carries the fixed wrapper: ${raw.slice(0, 200)}`);

@@ -1,0 +1,13 @@
+# First-run setup
+
+The wizard has five steps: Welcome, Project folder, AI tool, Work rules and Ready. Work rules offers Keep these or Customize using the shared editor. Customization saves immediately. Ready shows the starting permission choices; Ask before edits is the default. See `public/first-run/steps.js` and `view.js`.
+
+`validateFirstRunFolder { requestId, folder }` checks the folder before advancing. It replies `firstRunFolderValidation { requestId, ok, folder, reason? }`. Start repeats the same validation. The folder must exist, be readable and writable, lie outside the app-data root and contain no linked path components. A unique setup write probe is removed after checking; failed removal is reported and retried. See `server/first-run/folder-validation.ts`.
+
+`completeFirstRun` accepts `requestId`, `name`, `folder`, `cli`, optional `projectOnly`, `acpConsent`, `permissionMode` and `confirmBypass`. It requires pending setup and ready workspace recovery. Bypass requires `confirmBypass: true`. A built-in CLI must be installed, signed in and have an eligible Leader model. Registered ACP tools require Full access consent and catalog eligibility. Crew-only ON admits only Claude or OpenCode Leaders; another adapter requires switching Crew-only OFF. ACP consent does not bypass Crew-only.
+
+The server prepares a project with a Development tab, saves its chosen starting permission mode before publishing the workspace, then finishes the marker. The tab is never usable with an unsaved starting mode. The automatic Leader choice remains automatic. The unused example is removed only if it has no files, chat/task/execution history or active work. Setup does not start a Leader. `skipFirstRun { requestId }` completes the marker and keeps the example. See `server/first-run/complete.ts` and `messages.ts`.
+
+New names are trimmed, runs of inner whitespace collapse to one space, and names are nonempty and at most 100 characters. New project and tab names refuse controls, invisible formatting and case-insensitive sibling duplicates. Joiners U+200C/U+200D and emoji variation selector U+FE0F are allowed. Project names also need a letter or number in any script. Internal slugs are separate from display names. Loading old duplicate names shows a hint without changing them. See `server/main/tab-names.ts`.
+
+`config/first-run.json` stores version 1, status `pending` or `complete`, and `createdAt`. Missing or unreadable markers do not request onboarding. Existing real projects and blocked recovery suppress it. Deleting the marker does not reset setup. See `server/first-run/state.ts`.

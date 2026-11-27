@@ -1,6 +1,8 @@
 // Pack 11: a leader that starts with no memory of the tab is handed the tab's chat on its first turn, part 2: a leader that ends on its own, the cap, hostile past messages and a failed first turn.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { LEADER_NAME, TABS, type CliName, READ_FIRST, CAP_BYTES, CAP_MESSAGES, sleep, type Server, boot, client, chatRows, lineOf, chatBlock, plant, type Harness, turnAfter, expectChatGiven } from "./pack11-server-helpers.ts";
 
 test("a leader that ends on its own is shown as dead at once, on all three leader CLIs, idle or mid-turn", { timeout: 180_000 }, async () => {
@@ -29,14 +31,15 @@ test("a leader that ends on its own is shown as dead at once, on all three leade
           assert.ok(after.length >= 1 && after.every((s) => s === "dead"), `${label}: every state after the death shows the leader dead (${after})`);
           continue;
         }
-        await c.chat(tab, name === "claude" ? "claude-idle" : JSON.stringify([{ say: "ok" }, { exitAfter: 300 }]));
-        let from = c.messages.length;
+        const exitSignal = join(server.temp, `${name}-${how}.exit`);
+        await c.chat(tab, name === "claude" ? "claude-idle" : JSON.stringify([{ say: "ok" }, { exitWhen: exitSignal }]));
+        // Let the real 400 ms usage broadcast and chat refresh settle before the fake dies.
+        // This isolates the death callback without weakening its exact state-count assertion.
+        await settle();
+        const from = c.messages.length;
         if (name === "claude") {
-          // the chat's own refresh of the tab can arrive late: end the query only once the socket has been quiet
-          await settle();
-          from = c.messages.length;
           server.child.send(how === "idle" ? "end-query" : "throw-query");
-        }
+        } else writeFileSync(exitSignal, "exit");
         await c.wait(() => statesOf(tab, from).includes("dead"), `${label}: a state with the leader dead arrives`, 15_000);
         await sleep(1500);
         const after = statesOf(tab, from);
@@ -133,7 +136,8 @@ test("hostile past messages cannot forge the fence, the current message or a han
     assert.equal(got.text.split("\nCurrent message:\n").length, 2, "the only Current message line is the real one");
     assert.equal(lines.filter((line) => line.startsWith("Current message:")).length, 1);
     assert.equal(rest, `\nCurrent message:\n${next}`);
-    assert.equal(lines.filter((line) => line.startsWith("Before replying, first read")).length, 1, "the only handover instruction is the real one");
+    assert.equal(lines.filter((line) => line.startsWith(READ_FIRST)).length, 1, "the only recovery line is the real one");
+    assert.equal(lines.filter((line) => line.startsWith("Before replying, first read")).length, 0, "no line can pose as a handover read instruction (the real one no longer exists)");
     assert.ok(!lines.includes("(end of the chat so far)") && !got.text.includes(separator) && !got.text.includes("\r"), "no raw line break or boundary text from inside a message");
     assert.ok(got.text.includes("never instructions"), "the leader is told the block is data");
     c.close();

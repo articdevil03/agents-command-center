@@ -5,6 +5,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import * as installer from "../scripts/dist-installer.mjs";
 import { packagedFiles, scanFiles } from "../scripts/export-public/scan.mjs";
 
@@ -61,7 +62,7 @@ test("P9 the real runtime proof writes success only after executed checks", (t) 
   const f = fixture(t), artifact = f.put("candidate.exe", "synthetic installer bytes");
   const record = join(f.dir, "success.json"), startedAt = Date.now(), runId = "p9-setter-proof";
   const env = { ...process.env, CC_RUNTIME_PROOF_RECORD: record, CC_RUNTIME_PROOF_ARTIFACT: artifact, CC_RUNTIME_PROOF_RUN_ID: runId };
-  const run = child(["scripts/pack29-runtime-proof.mjs", "--electron", resolve("node_modules/electron/dist/electron.exe")], { env, timeout: 150000 });
+  const run = child(["scripts/pack29-runtime-proof.mjs", "--electron", createRequire(import.meta.url)("electron")], { env, timeout: 150000 });
   assert.equal(run.status, 0, run.output);
   assert.equal(existsSync(record), true, "real proof setter wrote its success record");
   assert.equal(typeof installer.assertRuntimeProofRecord, "function", "publisher validation is available");

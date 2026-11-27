@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -26,7 +27,7 @@ function adapter(scenario: string, extra: Partial<Parameters<typeof createAcpLea
   const dir = scratch(); const log = join(dir, "fake.log");
   process.env.FAKE_LEADER_LOG = log;
   const { cb, ev } = recorder();
-  const leader = createAcpLeader({ model: "default", effort: "default" }, dir, cb, { cli: { name: "Fake", program: "fake-acp", args: [`--scenario=${scenario}`] }, bridge: { url: "http://127.0.0.1:1/api/leader-mcp/x", token: TOKEN }, spawnFn: spawnFakeAcp, startTimeoutMs: 8000, ...extra });
+  const leader = createAcpLeader({ model: "default", effort: "default" }, dir, cb, { crewOnly: () => false, cli: { name: "Fake", program: "fake-acp", args: [`--scenario=${scenario}`] }, bridge: { url: "http://127.0.0.1:1/api/leader-mcp/x", token: TOKEN }, spawnFn: spawnFakeAcp, startTimeoutMs: 8000, ...extra });
   const logged = (): any[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
   const until = async (fn: () => unknown, label: string, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return; await sleep(10); } assert.fail(`${label}: ${JSON.stringify(ev)}`); };
   const finish = async () => { leader.stop(); const end = Date.now() + 5000; while (leader.process?.().running && Date.now() < end) await sleep(20); };

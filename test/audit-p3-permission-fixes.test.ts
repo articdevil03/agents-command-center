@@ -1,12 +1,14 @@
+import { fixtureLeaderOptions } from "./crew-only-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { importWithTempDataRoot, scratchDir } from "./temp-root.ts";
 
-const { modules: { buildLeaderOptions } } = await importWithTempDataRoot(async () => ({
+const { modules: { buildLeaderOptions: originalLeaderOptions } } = await importWithTempDataRoot(async () => ({
   buildLeaderOptions: (await import("../server/leader.ts")).buildLeaderOptions,
 }));
 const { createLeader } = await import("../server/leader.ts");
+const buildLeaderOptions = fixtureLeaderOptions(originalLeaderOptions);
 const folder = scratchDir(), vault = scratchDir();
 function fixture(mode: "ask" | "accept" | "plan", savedAsks = () => false) {
   const asks: string[] = [];
@@ -45,7 +47,7 @@ test("Accept grants the configured vault but not a third root", async () => {
   assert.deepEqual(f.asks, ["Read", "Write", "Write"]);
 });
 
-test("held Plan live plan leaves enforcement to CLI, and after exit asks and honors Allow", async () => {
+test("held Plan leaves ordinary tools to CLI, refuses questions, and after exit honors Allow", async () => {
   const asks: string[] = [];
   const options = buildLeaderOptions({ model: "fake", effort: "medium" }, folder, null, undefined, "plan",
     async (tool) => { asks.push(tool); return true; });
@@ -53,10 +55,15 @@ test("held Plan live plan leaves enforcement to CLI, and after exit asks and hon
     hook_event_name: "PreToolUse", tool_name: tool, tool_input: {}, permission_mode: live,
     tool_use_id: "test", session_id: "main", cwd: folder, transcript_path: "unused",
   } as any, "test", { signal: new AbortController().signal }) as Promise<any>;
-  for (const tool of ["Write", "Edit", "Bash", "PowerShell", "ExitPlanMode", "AskUserQuestion", "unknown"]) assert.deepEqual(await hook(tool, "plan"), {});
+  for (const tool of ["Write", "Edit", "Bash", "PowerShell", "ExitPlanMode", "unknown"]) assert.deepEqual(await hook(tool, "plan"), {});
   assert.deepEqual(asks, []);
   for (const tool of ["Write", "Edit", "Bash", "PowerShell"]) assert.equal((await hook(tool, "acceptEdits")).hookSpecificOutput?.permissionDecision, "allow");
-  for (const tool of ["Read", "ExitPlanMode", "AskUserQuestion", "unknown"]) assert.deepEqual(await hook(tool, "acceptEdits"), {}, "base hook leaves non-mutating tools to the CLI");
+  for (const tool of ["Read", "ExitPlanMode", "unknown"]) assert.deepEqual(await hook(tool, "acceptEdits"), {}, "base hook leaves non-mutating tools to the CLI");
+  for (const live of ["plan", "acceptEdits"]) {
+    const question = (await hook("AskUserQuestion", live)).hookSpecificOutput;
+    assert.equal(question.permissionDecision, "deny");
+    assert.match(question.permissionDecisionReason, /Questions cannot be answered here/);
+  }
   assert.deepEqual(asks, ["Write", "Edit", "Bash", "PowerShell"]);
   assert.equal((await options.canUseTool!("ExitPlanMode", {}, { signal: new AbortController().signal, toolUseID: "test" })).behavior, "allow");
   assert.deepEqual(asks, ["Write", "Edit", "Bash", "PowerShell", "ExitPlanMode"]);

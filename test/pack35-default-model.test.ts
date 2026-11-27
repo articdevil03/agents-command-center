@@ -1,6 +1,6 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { autoFillPreferences, freshPreferences } from "../server/fixed-crew/assignment.ts";
 
 const preferred = "opencode/longcat-2.5-free", old = "opencode/beam-free";

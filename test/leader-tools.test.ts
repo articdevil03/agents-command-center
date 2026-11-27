@@ -7,7 +7,7 @@ import { buildLeaderToolDefs, buildLeaderToolSpecs, createLeaderTools, leaderToo
 import { importWithTempDataRoot } from "./temp-root.ts";
 
 const { modules: { tools } } = await importWithTempDataRoot(async () => ({ tools: await import("../server/main/fixed-task-tools.ts") }));
-const FIXED_NAMES = ["finish_fixed_task", "list_task_archives", "get_task_archive", "get_fixed_task", "reconcile_task_execution", "begin_planning", "accept_planner_report", "request_task_action", "verify_task_evidence"];
+const FIXED_NAMES = ["create_task_from_owner_scope", "propose_work_rule_change", "read_memory", "propose_memory_change", "submit_handover", "finish_fixed_task", "list_task_archives", "get_task_archive", "get_fixed_task", "reconcile_task_execution", "begin_planning", "accept_planner_report", "request_task_action", "verify_task_evidence"];
 const LEGACY_NAMES = ["get_crew_status", "launch_seat", "send_request", "list_requests", "advance_step", "report_round", "finish_fix", "wait_for_runs"];
 const realSpecs = () => tools.fixedLeaderSpecs("fixed", {});
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -15,7 +15,7 @@ const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const deps = (specs: LeaderToolSpec[]) => ({ fixedSpecs: () => specs, tabName: "Development" });
 const find = (specs: { name: string }[], name: string) => { const found = specs.find((item) => item.name === name); assert.ok(found, `tool "${name}" not found`); return found!; };
 
-test("fixed leader tools are exactly the nine fixed tools, served by name through the SDK defs and the allowed-tool names, and none of the retired tools", () => {
+test("fixed leader tools are exactly the fourteen fixed tools, served by name through the SDK defs and the allowed-tool names, and none of the retired tools", () => {
   const specs = buildLeaderToolSpecs(deps(realSpecs()) as any);
   assert.deepEqual(specs.map((item) => item.name), FIXED_NAMES);
   assert.deepEqual(buildLeaderToolDefs(deps(realSpecs()) as any).map((item) => item.name), FIXED_NAMES);
@@ -62,7 +62,12 @@ test("fixed tool argument schemas hold through the real validation: the brief ca
 
 test("fixed tool JSON schemas keep their required fields and the brief cap", () => {
   const schema = (name: string) => leaderToolJsonSchema(find(realSpecs(), name) as LeaderToolSpec) as any;
-  assert.deepEqual(schema("get_fixed_task").properties, {});
+  assert.deepEqual(Object.keys(schema("get_fixed_task").properties).sort(), ["fieldPath", "offset", "runId"], "get_fixed_task takes the optional runId, fieldPath and page offset");
+  assert.equal(schema("get_fixed_task").required ?? undefined, undefined, "neither get_fixed_task argument is required");
+  assert.equal(schema("get_fixed_task").properties.runId.type, "string");
+  assert.equal(schema("get_fixed_task").properties.fieldPath.type, "array");
+  assert.equal(schema("get_fixed_task").properties.offset.type, "integer");
+  assert.equal(schema("get_fixed_task").properties.offset.minimum, 0);
   assert.deepEqual([...schema("begin_planning").required].sort(), ["brief", "expected"]);
   assert.equal(schema("begin_planning").properties.brief.maxLength, LAUNCH_BRIEF_MAX_CHARS);
   for (const name of ["expected", "kind", "brief"]) assert.ok(schema("request_task_action").required.includes(name), `${name} is required`);

@@ -1,3 +1,5 @@
+import "./pack-b-isolation.ts";
+import { finishPassAudit } from "../server/fixed-crew/task-pass-audit.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -47,6 +49,7 @@ export function archiveCopy(root: string, tabId: string, taskId: string, task: T
   const runs = executions.map((run) => ({ ...run, id: ids.get(run.id)!, taskId: run.taskId === task.id ? taskId : run.taskId }));
   const sourceBytes = archiveJson(source), completed = archiveJson({ ...source, stage: "complete" });
   const manifest = { version: 1, tabId, taskId, planVersion: source.planVersion, recordRevision: source.recordRevision,
+    ...(finishPassAudit(source) === undefined ? {} : { passAudit: finishPassAudit(source) }),
     reason: "Distinct pagination fixture from an accepted task", completedAt: new Date().toISOString(),
     source: byteIdentity(sourceBytes), task: byteIdentity(completed), executions: runs.map((run) => ({ id: run.id, ...byteIdentity(executionArchiveBytes(run)) })) };
   publishImmutable(archivePath(root, tabId, taskId, "source.json"), sourceBytes);

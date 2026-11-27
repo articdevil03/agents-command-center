@@ -1,3 +1,4 @@
+import { assertModelEligible } from "./model-eligibility.ts";
 import { createHash } from "node:crypto";
 import { defaultEffort } from "../config.ts";
 import { effortChoices, validateAssignment, type AssignmentCatalogue } from "./assignment.ts";
@@ -28,6 +29,7 @@ export function bulkAssignment(current: FixedCrew, catalogue: AssignmentCatalogu
   let replacesUserChoice = false;
   for (const { slot } of FIXED_CREW) {
     if (busy(slot)) { skipped.push(slot); continue; }
+    assertModelEligible(selected.cli, selected.model, slot, catalogue);
     const previous = current.preferences[slot];
     const old = previous.assignment;
     const assignment: Assignment = { ...selected,

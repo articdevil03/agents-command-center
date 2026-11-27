@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
 import { bridgeCall } from "./pack18-orch-harness.ts";
 import type { fixedServer } from "./fixed-crew-execution-helpers.ts";

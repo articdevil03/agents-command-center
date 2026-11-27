@@ -1,10 +1,10 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { scratchDir, stopOwnedChild } from "./temp-root.ts";
 import { spawnFakeLeaderCli } from "./fake-leader-cli.ts";
 const { createOpencodeLeader } = await import("../server/leader-opencode.ts");
@@ -25,7 +25,7 @@ async function fixture(fakeEnv: Record<string, string> = {}) {
   const errors: string[] = [];
   const leader = createOpencodeLeader({ model: "fakeprov/fake-model" }, folder, {
     onDelta() {}, onUsage() {}, onDone() { finished++; }, onError(message) { errors.push(message); },
-  }, {
+  }, { crewOnly: () => false, 
     mode: "accept", ask: async () => true,
     bridge: { url: `http://127.0.0.1:${(bridge.address() as { port: number }).port}/mcp`, token: "synthetic-bridge-token" },
     spawnFn: (command, options) => { child = spawnFakeLeaderCli(command, { ...options, env: { ...options.env, ...fakeEnv, FAKE_LEADER_LOG: log } }); return child; },
@@ -56,8 +56,9 @@ test("real mode handler refuses a running OpenCode turn, preserves both modes, t
     assert.equal(f.leader.modeLocked?.() ?? false, false, "idle handle is unlocked");
     assert.equal((await f.dispatch("accept")).type, "actionResult", "idle change works");
     const before = f.savedBytes(), patches = () => f.entries().filter((r) => r.method === "PATCH");
-    const patchCount = patches().length;
     f.leader.send(JSON.stringify([{ sleep: 500 }, { say: "finished" }]));
+    await until(() => f.entries().some((r) => /prompt_async$/.test(r.path || "")), "turn policy applied and prompt started");
+    const patchCount = patches().length;
     const refusal = await f.dispatch("bypass");
     assert.equal(refusal.type, "error");
     assert.match(refusal.message, /^Finish or stop .+'s current turn first, then change the mode\.$/);
@@ -169,7 +170,7 @@ test("Stop while the mode change is applying posts no prompt afterwards", async 
 });
 
 test("a failed mode PATCH still lets a waiting turn start, on the restored mode", async () => {
-  const f = await fixture({ FAKE_OPENCODE_PATCH_FAILS: "1", FAKE_OPENCODE_PATCH_DELAY_MS: "300" });
+  const f = await fixture({ FAKE_OPENCODE_PATCH_FAIL_ONCE: "1", FAKE_OPENCODE_PATCH_DELAY_MS: "300" });
   try {
     const change = f.leader.setPermissionMode!("bypass");
     await until(() => f.entries().some((r) => r.method === "PATCH"), "PATCH reached the fake");
@@ -178,14 +179,35 @@ test("a failed mode PATCH still lets a waiting turn start, on the restored mode"
     assert.equal(f.leader.getPermissionMode!(), "acceptEdits", "mode restored");
     await until(() => f.done() === 1, "the turn started and ended after the failed PATCH");
     assert.ok(f.entries().some((r) => r.patchFailed), "fake refused the PATCH");
+    assert.equal(f.entries().filter((r) => r.method === "PATCH").length, 2, "waiting turn refreshes the restored policy");
+    assert.ok(f.entries().some((r) => r.patchApplied), "restored policy reached OpenCode before the turn");
   } finally { await f.close(); }
 });
 
-test("with no PATCH pending a turn starts at once", async () => {
-  const f = await fixture({ FAKE_OPENCODE_PATCH_DELAY_MS: "5000" });
+test("with no mode PATCH pending a turn still refreshes policy before its prompt", async () => {
+  const f = await fixture({ FAKE_OPENCODE_PATCH_DELAY_MS: "600" });
   try {
     f.leader.send("plain message");
-    await until(() => f.done() === 1, "turn ended with no wait");
-    assert.equal(f.entries().some((r) => r.method === "PATCH"), false);
+    await until(() => f.entries().some((r) => r.method === "PATCH"), "turn policy PATCH reached OpenCode");
+    await new Promise((ok) => setTimeout(ok, 150));
+    assert.equal(f.entries().some((r) => /prompt_async$/.test(r.path || "")), false, "prompt waits for its own policy PATCH");
+    await until(() => f.done() === 1, "turn ended after policy refresh");
+    const all = f.entries();
+    assert.equal(all.filter((r) => r.method === "PATCH").length, 1);
+    assert.ok(order(all, (r) => r.patchApplied) < order(all, (r) => /prompt_async$/.test(r.path || "")), "policy applied before prompt");
+  } finally { await f.close(); }
+});
+
+test("a failed turn policy PATCH refuses the prompt after a failed mode change", async () => {
+  const f = await fixture({ FAKE_OPENCODE_PATCH_FAILS: "1" });
+  try {
+    assert.equal(await f.leader.setPermissionMode!("bypass"), false);
+    assert.equal(f.leader.getPermissionMode!(), "acceptEdits");
+    f.leader.send("plain message");
+    await until(() => f.errors.length > 0, "turn policy failure reported");
+    assert.deepEqual(f.errors, ["OpenCode could not finish this turn. Try again."]);
+    assert.equal(f.entries().filter((r) => r.method === "PATCH").length, 2);
+    assert.equal(f.entries().some((r) => /prompt_async$/.test(r.path || "")), false, "no prompt without acknowledged policy");
+    assert.equal(f.done(), 0);
   } finally { await f.close(); }
 });

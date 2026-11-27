@@ -1,3 +1,4 @@
+import { fixture, request } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -8,7 +9,6 @@ import { SettingsService } from "../server/settings/service.ts";
 import { windowsPowerShellPath, windowsSystem32, windowsTaskkillPath } from "../server/leader-common/cli-path.ts";
 import { createTreeTracker, listProcesses, setProcessTreeForTests } from "../server/leader-common/process-tree.ts";
 import { refreshProcessPath } from "../server/leader-common/path-refresh.ts";
-import { fixture, request } from "./pack29-cli-install.setup.ts";
 
 // Real process enumeration and strict production tracker, with no registry writes.
 function nativeTracker() {

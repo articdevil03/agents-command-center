@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -21,7 +22,7 @@ test("OpenCode leader: answer text only (no reasoning, no echo of the user), one
     const entries = h.cliEntries();
     assert.ok(entries.filter((e) => e.path).every((e) => e.authorized === true), "every request carried the password");
     assert.ok(entries.filter((e) => e.path && e.path !== "/global/health").every((e) => e.directory === h.work), "every call carries the tab folder");
-    assert.deepEqual(entries.find((e) => e.bridgeInit === 200)?.bridgeTools.slice().sort(), ["accept_planner_report", "begin_planning", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "reconcile_task_execution", "request_task_action", "verify_task_evidence"], "the bridge served initialize and the nine fixed tools");
+    assert.deepEqual(entries.find((e) => e.bridgeInit === 200)?.bridgeTools.slice().sort(), ["accept_planner_report", "begin_planning", "create_task_from_owner_scope", "finish_fixed_task", "get_fixed_task", "get_task_archive", "list_task_archives", "propose_memory_change", "propose_work_rule_change", "read_memory", "reconcile_task_execution", "request_task_action", "submit_handover", "verify_task_evidence"], "the bridge served initialize and the fourteen fixed tools");
     const session = entries.find((e) => e.method === "POST" && e.path === "/session").body;
     assert.deepEqual(session.permission, opencodeRules("accept"));
     const prompt = entries.find((e) => e.path?.endsWith("/prompt_async")).body;
@@ -39,7 +40,8 @@ test("OpenCode leader: the fixed task tools come through the bridge; mode change
     await h.wait(() => h.turnEnded(start).length === 1, "tool turn"); await h.idle();
     assert.equal(h.deltas(start), '[tool ok: {"task":null,"executions":[]}]');
     await h.action({ type: "setPermissionMode", tabId: TAB, mode: "plan", confirm: true });
-    const patch = h.cliEntries().find((e) => e.method === "PATCH");
+    // A4b also patches current policy before each prompt; inspect the mode-change patch.
+    const patch = h.cliEntries().filter((e) => e.method === "PATCH").at(-1);
     assert.deepEqual(patch.body.permission, opencodeRules("plan"));
     // Plan mode through the bridge: the same gate refuses to start fixed work.
     start = h.chat(script({ tool: "begin_planning", args: { expected: null, brief: "plan" } }));

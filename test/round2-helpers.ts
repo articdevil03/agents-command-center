@@ -1,4 +1,7 @@
+import "./pack-b-isolation.ts";
+import { after } from "node:test";
 import { connect, lastState, settleLeaderTurns, tick, waitFor, flushMicrotasks } from "./round2-test-clients.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 export { connect, lastState, settleLeaderTurns, tick, waitFor, flushMicrotasks } from "./round2-test-clients.ts";
 import { loadRunnerHarness, isolatedRunnerProc } from "./round2-runner-fixture.ts";
 export { loadRunnerHarness, isolatedRunnerProc, isolatedRunnerCapture, isolatedRun, startIsolatedRunner } from "./round2-runner-fixture.ts";
@@ -9,12 +12,19 @@ import { RELEASE_TOOLS } from "../server/settings/opencode/release-tools.ts";
 import { spawnSync } from "node:child_process";
 import { writeProjectRules } from "../server/project-rules.ts";
 import { EventEmitter } from "node:events";
-import { appendFileSync, readFileSync, readdirSync, mkdirSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, mkdirSync, realpathSync, statSync, utimesSync, writeFileSync, closeSync, fsyncSync, lstatSync, openSync, unlinkSync } from "node:fs";
 import { mkdir, readFile, readdir, stat, lstat, realpath, unlink, writeFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import * as path from "node:path";
-import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
+import { isInternalDataPath } from "../server/project-folders.ts";
+import { taskTitle } from "../server/fixed-crew/task-title.ts";
+import { planningPending, plannerReportAwaitsDecision, settlePlannerReport, settlePlannerReportsForTab, clearPlannerReportTimers } from "../server/fixed-crew/task-presentation.ts";
+import { discardRefusal, journalDiscardRefusal, abandonReports, unacceptedReports, leaderTaskStatus, LEADER_DISCARD_GUIDANCE } from "../server/fixed-crew/task-discard.ts";
+import { taskRulesNotice, savedSinceLine } from "../server/work-rules/prompt-context.ts";
+import { DISCARDED_MESSAGE } from "../server/fixed-crew/task-store.ts";
+import { firstScopeOf } from "../server/fixed-crew/first-scope.ts";
 import * as security from "../server/security.ts";
 import * as usage from "../server/usage.ts";
 import * as stall from "../server/stall.ts";
@@ -30,8 +40,8 @@ import * as agentUsage from "../server/agent-usage.ts";
 import * as leaderCommon from "../server/leader-common.ts";
 import * as changesApi from "../server/changes.ts";
 import * as vaultApi from "../server/vault.ts";
-import { leaderChildEnv, withResolvedCli, isInsideFolder, setCliSkipFolders, windowsTaskkillPath, resolveCliOrThrow, leaderKindOf, USER_DENIED } from "../server/leader-common.ts";
-import { keepBadCopy, preserveBadFile, readFileWithRetry } from "../server/safe-file.ts";
+import { isInsideFolder, setCliSkipFolders, windowsTaskkillPath, resolveCliOrThrow, leaderKindOf, USER_DENIED } from "../server/leader-common.ts";
+import { keepBadCopy, preserveBadFile, readFileWithRetry, replaceFileAsync } from "../server/safe-file.ts";
 import * as ownedPaths from "../server/owned-path.js";
 import { scratchDir, tempRoot, newAppKey } from "./temp-root.ts";
 import { sourceText } from "./source-text.ts";
@@ -42,7 +52,7 @@ import { isFixedTab, fixedMembers, fixedState, fixedCrewOf } from "../server/fix
 import { DEFAULTS_VERSION } from "../server/fixed-crew/role-prompts.ts";
 import { FIXED_CREW } from "../server/fixed-crew/roster.ts";
 import { unavailableWorkspace } from "../server/fixed-crew/recovery.ts";
-import { fixedDependencies, round2FixedTab } from "./round2-fixed-deps.ts";
+import { fixedDependencies } from "./round2-fixed-deps.ts";
 import { assertCatalogLeaderEligible, catalogFacts, catalogLeaderLabel, catalogLeaderEligible, eligibleAcpClis, registerCatalogConnection, validateCatalogRequest } from "../server/settings/catalog-acp.ts";
 import { catalogMetadata, catalogTool } from "../server/settings/cli-catalog-validation.ts";
 import { validateLoginRequest } from "../server/settings/cli-login.ts";
@@ -57,12 +67,33 @@ export const source = stripTypeScriptTypes(readFileSync("server/shutdown-latch.t
   .replace(/^export /gm, "")
   .replaceAll("import.meta.url", '"file:///server/index.ts"');
 
-export async function loadServer(options: { testRoot?: string; serverSource?: string; fixed?: boolean; treeWatch?: () => leaderCommon.TreeWatch | null; relaunchable?: boolean; failSafety?: () => boolean; onSafetyWrite?: (value: config.LaunchSafety) => void; skipHealth?: boolean; leaderDelayMs?: number; hangLeader?: boolean; hangTab?: string; hangSave?: boolean; failSave?: boolean; writeHandover?: boolean; safetyPath?: string; deferKill?: boolean; rejectNextRun?: boolean; query?: (args: any) => any; readdir?: typeof readdir; console?: Console; releaseUnconfirmed?: (runId: string) => boolean; workspaces?: any; leaderDead?: boolean; setModelResult?: boolean; setPermissionResult?: boolean; deferFirstPermission?: boolean; usageDelta?: any; realLeaderOptions?: boolean; sdkLeader?: (args: any) => any; stat?: typeof stat; now?: () => number; leaderSeamOnly?: boolean; bothSeams?: boolean; gitChanges?: (folder: string) => Promise<any>; runCli?: any; seatCapability?: () => boolean; claudeCli?: string; preload?: (testRoot: string) => void; failWorkspaceWrite?: () => boolean; createLeaderThrows?: boolean | string; opencodeThrows?: boolean; failAssistantAppend?: boolean; neverListen?: boolean; writeFile?: typeof writeFile } = {}) {
+export async function loadServer(options: { testRoot?: string; serverSource?: string; fixed?: boolean; treeWatch?: () => leaderCommon.TreeWatch | null; relaunchable?: boolean; failSafety?: () => boolean; onSafetyWrite?: (value: config.LaunchSafety) => void; skipHealth?: boolean; leaderDelayMs?: number; hangLeader?: boolean; hangTab?: string; hangSave?: boolean; failSave?: boolean; writeHandover?: boolean; safetyPath?: string; deferKill?: boolean; rejectNextRun?: boolean; query?: (args: any) => any; readdir?: typeof readdir; console?: Console; releaseUnconfirmed?: (runId: string) => boolean; workspaces?: any; leaderDead?: boolean; setModelResult?: boolean; setPermissionResult?: boolean; deferFirstPermission?: boolean; usageDelta?: any; realLeaderOptions?: boolean; sdkLeader?: (args: any) => any; stat?: typeof stat; now?: () => number; leaderSeamOnly?: boolean; bothSeams?: boolean; gitChanges?: (folder: string) => Promise<any>; runCli?: any; seatCapability?: () => boolean; claudeCli?: string; preload?: (testRoot: string) => void; failWorkspaceWrite?: () => boolean; createLeaderThrows?: boolean | string; opencodeThrows?: boolean; failAssistantAppend?: boolean; neverListen?: boolean; writeFile?: typeof writeFile; publicationWrite?: typeof writeFileSync } = {}) {
+  let result: any;
+  // Hooks run in registration order. Stop writes before tempRoot removes their directory.
+  after(async () => {
+    if (!result) return;
+    for (const id of [...result.leaders.keys()]) result.stopLeaderSession(id, true);
+    await result.getQueue();
+  });
   const testRoot = options.testRoot ?? tempRoot();
   mkdirSync(path.join(testRoot, "server"), { recursive: true });
   mkdirSync(path.join(testRoot, "logs"), { recursive: true });
   options.preload?.(testRoot);
-  let savedWorkspaces = options.workspaces ?? fixtureWorkspaces();
+  let savedWorkspaces = structuredClone(options.workspaces ?? fixtureWorkspaces());
+  // Physical scratch allocation needs real owned projects, never C:/work display paths.
+  const isDisplayFolder = (folder: string) => /^C:\/[Ww]ork\//.test(folder);
+  if (savedWorkspaces.projects.some((p: any) => p.tabs.some((tab: any) => isDisplayFolder(tab.folder)))) {
+    const projectRoot = scratchDir("cc-round2-projects-");
+    for (const project of savedWorkspaces.projects) {
+      if (isDisplayFolder(project.folder)) project.folder = path.join(projectRoot, project.folder.slice(8));
+      for (const tab of project.tabs) if (isDisplayFolder(tab.folder)) {
+        tab.folder = path.join(projectRoot, tab.folder.slice(8)); mkdirSync(tab.folder, { recursive: true });
+      }
+    }
+  }
+  const fixtureFolders = Object.fromEntries(savedWorkspaces.projects.flatMap((p: any) => p.tabs.map((tab: any) => [tab.id, tab.folder])));
+  // These session fixtures test crew and transport behavior, with the Leader guard OFF.
+  disableFixtureCrewOnly(testRoot, savedWorkspaces.projects.flatMap((project: any) => project.tabs.map((tab: any) => tab.id)));
   const safetyPath = options.safetyPath ?? path.join(testRoot, "launch-safety.json");
   let safety = config.readLaunchSafety(safetyPath);
   const launched: Array<{ run: any; prompt: string; callback: any }> = [];
@@ -148,7 +179,20 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
         const isSave = saveText.startsWith("Save a concise handover");
         if (isSave) { saveActive++; maxSaveActive = Math.max(maxSaveActive, saveActive); }
         if ((options.hangLeader && (!options.hangTab || options.hangTab === tabId)) || (isSave && options.hangSave)) return;
+        const complete = () => setTimeout(() => {
+          if (isSave) saveActive--;
+          if (isSave && options.failSave) { callbacks.onError("injected Save failure"); return; }
+          callbacks.onDelta(isSave ? "handover saved" : `answer:${text}`);
+          if (options.usageDelta) callbacks.onUsage(options.usageDelta);
+          callbacks.onDone();
+        }, options.leaderDelayMs ?? 2);
         if (isSave && options.writeHandover && !options.failSave) {
+          const requestId = saveText.match(/with requestId ([a-f0-9-]+)\./)?.[1];
+          if (requestId) {
+            const spec = tools.mcpServers["tab-crew"].deps.fixedSpecs().find((item: any) => item.name === "submit_handover");
+            void spec.handler({ requestId, content: "test handover" }).then(complete, (error: Error) => { saveActive--; callbacks.onError(error.message); });
+            return;
+          } else {
           const pathStart = saveText.indexOf(" to ") + 4;
           const pathEnd = saveText.indexOf(". Include current decisions", pathStart);
           const handoverPath = pathStart >= 4 && pathEnd > pathStart ? saveText.slice(pathStart, pathEnd) : "";
@@ -157,14 +201,9 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
           writeFileSync(handoverPath, "test handover", "utf8");
           const changed = new Date(Date.now() + 1000);
           utimesSync(handoverPath, changed, changed);
+          }
         }
-        setTimeout(() => {
-          if (isSave) saveActive--;
-          if (isSave && options.failSave) { callbacks.onError("injected Save failure"); return; }
-          callbacks.onDelta(isSave ? "handover saved" : `answer:${text}`);
-          if (options.usageDelta) callbacks.onUsage(options.usageDelta);
-          callbacks.onDone();
-        }, options.leaderDelayMs ?? 2);
+        complete();
       },
       getPermissionMode: () => permissionModeForSdk(mode), stop: () => { handle.stopCalls++; handle.dead = true; }, isDead: () => handle.dead, setModel: async (model: string) => { handle.modelCalls.push(model); return options.setModelResult ?? true; },
       setPermissionMode: async (nextMode: string) => {
@@ -216,7 +255,7 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
     ...stall,
     ...history,
     ...processEngine,
-    Error, Buffer, URL, AbortController, EventEmitter, randomUUID, randomBytes, timingSafeEqual, console: options.console ?? console,
+    Error, Buffer, URL, AbortController, EventEmitter, createHash, isInternalDataPath, taskTitle, planningPending, plannerReportAwaitsDecision, settlePlannerReport, settlePlannerReportsForTab, clearPlannerReportTimers, discardRefusal, journalDiscardRefusal, abandonReports, unacceptedReports, leaderTaskStatus, LEADER_DISCARD_GUIDANCE, taskRulesNotice, savedSinceLine, DISCARDED_MESSAGE, firstScopeOf, randomUUID, randomBytes, timingSafeEqual, console: options.console ?? console,
     setTimeout, clearTimeout, setInterval: setIntervalStub, clearInterval: () => {},
     fileURLToPath: () => path.join(testRoot, "server", "index.ts"),
     readWorkspaces: () => {
@@ -243,6 +282,7 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
     resolveDataRoot: (_env: unknown, _root: string) => testRoot,
     existsSync: (file: string) => { try { return readFileSync(file) !== undefined; } catch { return false; } },
     mkdir, readFile, readdir: options.readdir ?? readdir, readdirSync, stat: options.stat ?? stat, lstat, realpath, unlink, writeFile: options.writeFile ?? writeFile,
+    closeSync, fsyncSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync: options.publicationWrite ?? writeFileSync,
     ...(options.now ? { Date: class extends Date { static now() { return options.now!(); } } } : {}),
     createServer: () => server,
     WebSocketServer: function () { return wss; },
@@ -253,7 +293,7 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
       return options.query ? options.query(args) : { [Symbol.asyncIterator]: async function* () { yield { type: "result" }; }, return: async () => ({ done: true }) };
     },
     resolveClaudeCli: () => options.claudeCli ?? null,
-    isInsideFolder, setCliSkipFolders, windowsTaskkillPath, resolveCliOrThrow, leaderKindOf, keepBadCopy, preserveBadFile, readFileWithRetry, USER_DENIED,
+    isInsideFolder, setCliSkipFolders, windowsTaskkillPath, resolveCliOrThrow, leaderKindOf, keepBadCopy, preserveBadFile, readFileWithRetry, replaceFileAsync, USER_DENIED,
     // Check again / Install / Sign in re-read the Windows PATH first (Pack 29 W3a); the fixture never reads the real registry.
     refreshProcessPath: async () => ({ added: [] }),
     cliAvailability, assertCliAvailable,
@@ -303,16 +343,16 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
     statSync: (value: string) => testPathExists(value) ? { isDirectory: () => true, isFile: () => false } : statSync(value),
     permissionModeForSdk,
   };
-  const result = await runInNewContext(`(async () => { ${options.serverSource ?? source}
+  result = await runInNewContext(`(async () => { ${options.serverSource ?? source}
     return { wss, server, handleMessage, stateMessage, broadcast, leaders, tabs, runContexts, launchSafety, settingsService, requestsStore,
       activeLeaderTurns, pendingHandoverReads, pendingClearUndos, expiredClearUndos, runOutput, runUsage, isRunning,
       cleanScratch, scratchDir, stallTrackers, launchWorker, listHistory, getQueue: () => Promise.all([...chatOperationQueues.values()]), unconfirmedRunIds, pendingApprovals, leaderInstances, savingTabs, approvalSummary,
-      chatStore, leaderSeats, leaderBridge, blockedSeatKeys, requestActions,
+      chatStore, leaderSeats, leaderBridge, blockedSeatKeys, requestActions, fixedLeaderSettings, vaultSaveRetries,
       fixedTasks, runRecords, createTabLeader, stopLeaderSession, fixedLeaderSpecs, launchFixedAction, reserveFixedExecution, assertFixedTaskLaunch,
       acceptPlannerReport, verifyFixedEvidence, tabLocation, sendLeaderTurn, executionJournal, fixedExecution,
       currentActor: (tabId) => ({ tabId, instance: leaderInstances.get(tabId), sessionId: "fixture-" + tabId }) };
   })()`, dependencies);
-  return { ...result, testRoot, exitCodes, getWorkspaces: () => JSON.parse(JSON.stringify(savedWorkspaces)), launched, active, kills, runnerProcesses, leaderDeps, leaderCreates, leaderHandles, leaderModes, leaderToolOptions, chats, processHandlers, prefWrites, detailReads, noteReads, noteTabs, listenCalls: () => listenCalls, listenedPort: () => listenedPort, queryCount: () => queryCount, maxSaveActive: () => maxSaveActive, safety: () => safety, rejectRun: () => { rejectNextRun = true; }, throwRun: () => { throwNextRun = true; }, closeRun: (runId: string, code = 1) => runnerProcesses.get(runId)?.emit("close", code), emitOutput: (runId: string, text: string, stream: "stdout" | "stderr" = "stdout") => runnerProcesses.get(runId)?.[stream]?.emit("data", Buffer.from(text)), tick: () => ticks[0](), tickResync: () => ticks[1](), flush: () => Promise.resolve(result.getQueue()) };
+  return { ...result, fixtureFolders, testRoot, exitCodes, getWorkspaces: () => JSON.parse(JSON.stringify(savedWorkspaces)), launched, active, kills, runnerProcesses, leaderDeps, leaderCreates, leaderHandles, leaderModes, leaderToolOptions, chats, processHandlers, prefWrites, detailReads, noteReads, noteTabs, listenCalls: () => listenCalls, listenedPort: () => listenedPort, queryCount: () => queryCount, maxSaveActive: () => maxSaveActive, safety: () => safety, rejectRun: () => { rejectNextRun = true; }, throwRun: () => { throwNextRun = true; }, closeRun: (runId: string, code = 1) => runnerProcesses.get(runId)?.emit("close", code), emitOutput: (runId: string, text: string, stream: "stdout" | "stderr" = "stdout") => runnerProcesses.get(runId)?.[stream]?.emit("data", Buffer.from(text)), tick: () => ticks[0](), tickResync: () => ticks[1](), flush: () => Promise.resolve(result.getQueue()) };
 }
 
 // Fixed-mode entry for the converted Round2 files: every server here runs a saved fixed crew, with Claude and Codex marked installed

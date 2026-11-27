@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 
 import { loadServer, connect, lastState, tick, waitFor } from "./round2-helpers.ts";
 

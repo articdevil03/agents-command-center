@@ -1,3 +1,4 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -5,7 +6,6 @@ import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { scratchDir, setEnv } from "./temp-root.ts";
 import { managedCli, managedRoot } from "../server/settings/opencode/paths.ts";
 import { MemoryCredentialStore } from "../server/settings/cli-key-store.ts";

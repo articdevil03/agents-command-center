@@ -111,10 +111,14 @@ test("Stop seat on an idle worker position still blocks its next launch", async 
 });
 
 test("an SDK error result during Save is a failed handover, never a saved one", async () => {
+  let saveErrors = 0;
   const sdkLeader = (args: any) => {
     const turns = (async function* () {
       for await (const message of args.prompt) {
-        const text = message.message.content[0].text;
+        const prompt = message.message.content[0].text;
+        const marker = "Current message:\n";
+        const text = prompt.includes(marker) ? prompt.slice(prompt.lastIndexOf(marker) + marker.length) : prompt;
+        if (text.startsWith("Save a concise handover")) saveErrors++;
         yield { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "reply" } } };
         yield text.startsWith("Save a concise handover")
           ? { type: "result", subtype: "error_during_execution", is_error: true }
@@ -128,7 +132,8 @@ test("an SDK error result during Save is a failed handover, never a saved one", 
   await tick();
   assert.ok(ws.messages.some((message: any) => message.type === "chatDone" && message.tabId === "alpha-dev"), "an ordinary result still completes");
   ws.message({ type: "save", tabId: "alpha-dev" });
-  await tick(40);
+  await waitFor(() => ws.messages.some((message: any) => message.type === "error" && /could not save/.test(message.message)), "failed SDK Save result");
+  assert.equal(saveErrors, 1, "the fixture emitted a real SDK error result for the composed Save prompt");
   assert.equal(lastState(ws).projects[0].tabs[0].savedRevision, 0);
   assert.ok(ws.messages.some((message: any) => message.type === "error" && /could not save/.test(message.message)));
   assert.equal(ws.messages.some((message: any) => message.type === "saved"), false);

@@ -102,11 +102,11 @@ test("buildCommand: a read-only Claude slot uses plan mode and no permission pro
   assert.match(runner.buildCommand(makeRun({ cli: "claude", model: "claude-opus-5-5[1m]", canWrite: false }), "C:/logs/brief.txt"), /--permission-mode plan --permission-prompts none/);
 });
 
-test("buildCommand: Claude receives the brief path (through the environment) while prompt text remains only in the brief file", () => {
+test("buildCommand: Claude takes stdin without a brief-path command or environment variable", () => {
   const run = makeRun({ cli: "claude", model: "claude-opus-5-5[1m]" });
   const command = runner.buildCommand(run, "C:/logs/brief.txt");
-  assert.match(command, /Read the file at %CC_BRIEF_PATH% and follow it/);
-  assert.equal(runner.commandEnv(run, "C:/logs/brief.txt").CC_BRIEF_PATH, "C:/logs/brief.txt");
+  assert.doesNotMatch(command, /Read the file|CC_BRIEF_PATH/);
+  assert.equal(runner.commandEnv(run, "C:/logs/brief.txt").CC_BRIEF_PATH, undefined);
   assert.doesNotMatch(command, /private words/);
 });
 

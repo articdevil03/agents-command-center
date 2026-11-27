@@ -11,13 +11,15 @@ import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { attachCrashCatcher } from "./crash-catcher.ts";
 import { LIST_TIMEOUT_MS } from "../server/leader-common/types.ts";
 import { SERVER_START_MS, waitForServerStart } from "./server-start.ts";
+import { disableFixtureCrewOnly, fixtureLeaderOptions } from "./crew-only-fixture.ts";
 
 // leader.ts loads config.ts, which reads its data root once at import and sweeps leftover .seed-* folders in that root's config/. So it is loaded
 // on a fresh temp data root, never on the repo's own live config/; the root stays in force as the modules keep it for their whole life.
-const { dataDir: moduleDataDir, modules: { config, buildLeaderOptions } } = await importWithTempDataRoot(async () => ({
+const { dataDir: moduleDataDir, modules: { config, buildLeaderOptions: originalLeaderOptions } } = await importWithTempDataRoot(async () => ({
   config: await import("../server/config.ts"),
   buildLeaderOptions: (await import("../server/leader.ts")).buildLeaderOptions,
 }));
+const buildLeaderOptions = fixtureLeaderOptions(originalLeaderOptions);
 
 test("this file's config module keeps its files in a temp data folder, never in the repo's config/", () => {
   assert.equal(path.dirname(path.dirname(config.workspacesPath)).toLowerCase(), moduleDataDir.toLowerCase());
@@ -26,6 +28,7 @@ test("this file's config module keeps its files in a temp data folder, never in 
 
 test("approval callback failures and aborted signals always deny", async () => {
   const options = buildLeaderOptions({ model: "fake", effort: "medium" }, ".", null, undefined, "ask", async () => { throw new Error("internal"); });
+  assert.equal(options.allowDangerouslySkipPermissions, true, "the SDK permits the owner's later live Bypass choice");
   const hook = options.hooks!.PreToolUse![0].hooks[0];
   const result: any = await hook({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: "x", content: "y" }, tool_use_id: "id", permission_mode: "default", session_id: "s", transcript_path: "x", cwd: "." }, "id", { signal: new AbortController().signal });
   assert.equal(result.hookSpecificOutput.permissionDecision, "deny");
@@ -33,7 +36,7 @@ test("approval callback failures and aborted signals always deny", async () => {
 });
 
 test("the hook asks when the SDK mode is default OR the tab is saved as Ask", async () => {
-  const hookFor = (saved: boolean, asked: string[]) => buildLeaderOptions({ model: "fake", effort: "medium" }, ".", null, undefined, saved ? "ask" : "accept", async (tool) => { asked.push(tool); return true; }, () => saved).hooks!.PreToolUse![0].hooks[0];
+  const hookFor = (saved: boolean, asked: string[]) => buildLeaderOptions({ model: "fake", effort: "medium" }, ".", null, undefined, "accept", async (tool) => { asked.push(tool); return true; }, () => saved).hooks!.PreToolUse![0].hooks[0];
   const run = async (saved: boolean, liveMode: string, tool = "Write") => {
     const asked: string[] = [];
     const result: any = await hookFor(saved, asked)({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: { file_path: "x" }, tool_use_id: "id", permission_mode: liveMode, session_id: "s", transcript_path: "x", cwd: "." } as any, "id", { signal: new AbortController().signal });
@@ -49,6 +52,8 @@ test("the hook asks when the SDK mode is default OR the tab is saved as Ask", as
 });
 
 test("real leader options and WS approval lifecycle", { timeout: SERVER_START_MS + LIST_TIMEOUT_MS + 30000 }, async () => {
+  // Keep the relative deadline checks while allowing a loaded full-suite process to run.
+  const saveBudgetMs = 3000;
   const temp = mkdtempSync(join(tmpdir(), "cc-approvals-"));
   const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "project");
   mkdirSync(work);
@@ -59,10 +64,11 @@ test("real leader options and WS approval lifecycle", { timeout: SERVER_START_MS
   const leader = { cli: "claude" as const, model: "claude-sonnet-5-5[1m]", effort: "high" };
   const tabs = ["approval-dev", "approval-other"].map((id) => fixedTab(id, work, { leader }, id));
   const spare = fixedTab("approval-spare", work, { leader }, "approval-spare");
+  disableFixtureCrewOnly(data, [...tabs, spare].map(({ id }) => id));
   writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([fixedProject("approval", work, tabs), { ...fixedProject("approval-two", work, [spare]), name: "Approval Two" }])));
   const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: {} }));
   const key = newAppKey();
-  const child = spawn(process.execPath, [join(resolve("."), "server", "index.ts")], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, HOME: home, USERPROFILE: home, CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_APP_KEY: key, CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1", CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_CHAT_TIMEOUT_MS: "600", CC_TEST_SAVE_WRITE_DELAY_MS: "200" } });
+  const child = spawn(process.execPath, [join(resolve("."), "server", "index.ts")], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, HOME: home, USERPROFILE: home, CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_APP_KEY: key, CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1", CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_CHAT_TIMEOUT_MS: String(saveBudgetMs), CC_TEST_SAVE_WRITE_DELAY_MS: "200" } });
   attachCrashCatcher(child.pid, "approvals");
   const ipc: any[] = [], messages: any[] = []; let socket: WebSocket | undefined; let log = "";
   child.on("message", (m) => ipc.push(m)); child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
@@ -128,7 +134,7 @@ test("real leader options and WS approval lifecycle", { timeout: SERVER_START_MS
     await wait(() => messages.slice(start).some((m) => m.action === "save" && m.message.includes("waiting for your answer")), "waiting Save refuses promptly");
     await action({ type: "answerApproval", tabId, approvalId: pending()[0].approvalId, allow: false });
     await wait(() => !state().projects[0].tabs[0].derived.leaderTurnActive, "idle delayed turn");
-    // Save's OWN Write approval: Save waits for the answer (its timeout is 600 ms here) instead of refusing.
+    // Save's OWN Write approval: Save waits past its execution budget for the answer.
     const saveErrors = (from: number) => messages.slice(from).filter((m) => m.type === "error" && m.action === "save");
     start = messages.length; socket.send(JSON.stringify({ type: "save", tabId }));
     await wait(() => pending().length === 1, "Save itself requests approval");
@@ -140,8 +146,8 @@ test("real leader options and WS approval lifecycle", { timeout: SERVER_START_MS
     const beforeSaved = state().projects[0].tabs[0].savedRevision;
     start = messages.length; socket.send(JSON.stringify({ type: "save", tabId }));
     await wait(() => pending().length === 1, "second Save requests approval");
-    assert.equal(pending()[0].tool, "Write"); assert.match(pending()[0].summary, /^[^\n]*RESUME\.md\n\nNew content:\nhandover$/);
-    await new Promise((ok) => setTimeout(ok, 1500));
+    assert.equal(pending()[0].tool, "Write"); assert.match(pending()[0].summary, /^[^\n]*RESUME\.md\n\nSave handover in this project\.\n\nhandover$/);
+    await new Promise((ok) => setTimeout(ok, saveBudgetMs + 500));
     assert.equal(pending().length, 1, "still waiting past the Save timeout"); assert.equal(saveErrors(start).length, 0, "Save timeout does not fire while its own approval is pending");
     await action({ type: "answerApproval", tabId, approvalId: pending()[0].approvalId, allow: true });
     const saved = await wait(() => messages.slice(start).find((m) => m.type === "saved" && m.tabId === tabId), "Save completes after Allow");
@@ -157,15 +163,15 @@ test("real leader options and WS approval lifecycle", { timeout: SERVER_START_MS
       return changes;
     };
     assert.equal(savedChanges(start, beforeSaved), 1, "normal Save changes savedRevision exactly once");
-    // Add an unsaved revision, then Allow near the end of the 600ms execution budget.
+    // Allow with only 90 ms left: the 200 ms write still requires a fresh execution budget.
     chat([{ tool: "Read", input: { file_path: "x" }, delayMs: 100 }]); await wait(() => !idle(), "new unsaved turn"); await wait(() => idle(), "unsaved turn finished");
     const beforeLate = state().projects[0].tabs[0].savedRevision;
     start = messages.length; socket.send(JSON.stringify({ type: "save", tabId }));
     await wait(() => pending().length === 1, "late Save requests approval");
-    await new Promise((ok) => setTimeout(ok, 510));
+    await new Promise((ok) => setTimeout(ok, saveBudgetMs - 90));
     await action({ type: "answerApproval", tabId, approvalId: pending()[0].approvalId, allow: true });
     const lateSaved = await wait(() => messages.slice(start).find((m) => m.type === "saved"), "late Allow leaves a full execution timeout");
-    await wait(() => idle(), "idle after late Save"); await new Promise((ok) => setTimeout(ok, 650));
+    await wait(() => idle(), "idle after late Save"); await new Promise((ok) => setTimeout(ok, saveBudgetMs + 50));
     assert.equal(saveErrors(start).length, 0, "late Save must not time out after Allow");
     assert.equal(lateSaved.savedRevision, lateSaved.revision);
     assert.equal(messages.slice(start).filter((m) => m.type === "saved").length, 1, "late Save reports saved exactly once");

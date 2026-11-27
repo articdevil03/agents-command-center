@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -167,6 +168,7 @@ test("leader HTTP prompt omits variant for default and preserves literal none", 
     if (route === "/global/health") return Response.json({ healthy: true });
     if (route === "/mcp") return Response.json({ "tab-crew": { status: "connected" } });
     if (route === "/session") return Response.json({ id: "ses_default" });
+    if (route === "/session/ses_default" && init.method === "PATCH") return Response.json({ id: "ses_default" });
     if (route === "/event") {
       const body = new ReadableStream({ start(controller) { stream = controller; } });
       init.signal.addEventListener("abort", () => { if (!closed) { closed = true; stream?.close(); } }, { once: true });
@@ -183,7 +185,7 @@ test("leader HTTP prompt omits variant for default and preserves literal none", 
     const { createOpencodeLeader } = await import("../server/leader-opencode.ts");
     const seat: any = { model: "provider/model", effort: "" };
     leader = createOpencodeLeader(seat, root, { onDelta() {}, onDone() {}, onError(message) { assert.fail(message); } } as any,
-      { mode: "ask", bridge: { url: "http://127.0.0.1:1", token: "synthetic" }, ask: async () => false,
+      { crewOnly: () => false, mode: "ask", bridge: { url: "http://127.0.0.1:1", token: "synthetic" }, ask: async () => false,
         pickPort: async () => 12345, spawnFn: (() => child) as any });
     leader.send("default");
     const until = async (count: number) => {

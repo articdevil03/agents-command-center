@@ -9,6 +9,22 @@ import { archiveFixture, archiveItems } from "./pack18-editor-task-fixture.ts";
 
 import { HOSTILE, READS, BROWSING, count, bare, summary, onlyReads, read, reads, shown, openList, listReply, detailReply, refusal, serveTask } from "./fixed-crew-task-archives-helpers.ts";
 
+test("FCARCH gates-off list badge appears only for true, with false and historical rows unmarked", { timeout: editorTestMs(60_000) }, async (t) => {
+  if (skipped(t)) return;
+  await withPage(async ({ ev, waitFor, discovered }) => {
+    await deliverState(ev, discovered);
+    const request = await openList(ev, waitFor);
+    const items = archiveItems(3).map((item, index) => ({ ...item,
+      ...(index < 2 ? { finishedWithGatesOff: index === 0 } : {}) }));
+    await deliver(ev, listReply(request, items, null));
+    const rows = await ev(`[...document.querySelectorAll('#fixedView [data-fct-arch="row"]')].map((row)=>({
+      id:row.dataset.fctArchId,badges:[...row.querySelectorAll('.gate-off')].map((badge)=>badge.textContent)}))`);
+    console.log(`A5d matched archive rows: ${JSON.stringify(rows)}`);
+    assert.deepEqual(rows, items.map((item, index) => ({ id: item.id,
+      badges: index === 0 ? ["Finished with gates off"] : [] })), "all three rows were FOUND and only true shows the flag");
+  }, { fixture: "fixed" });
+});
+
 test("FCARCH entry: shown with no current task and with an active one, exact first read, loading, a real empty list, Back, and an unavailable tab sends nothing", { timeout: editorTestMs(90_000) }, async (t) => {
   if (skipped(t)) return;
   await withPage(async ({ ev, waitFor, discovered, fixed, work }) => {

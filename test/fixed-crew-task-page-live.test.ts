@@ -24,8 +24,9 @@ test("FCTUI live: Approve this plan over the real socket is saved in the task fi
     await waitFor(`Boolean(document.querySelector('#fixedView [data-fct-card="plan-approved"]'))`, "the approved plan, from the server's new record");
     const [sent] = await sentOf(ev, "approveFixedPlan");
     const after = savedTask(dataDir, tabId);
+    assert.deepEqual(after.plan.shipping, [], "a non-Git first plan approves local-only shipping");
     console.log(`FCTUI live plan on disk: ${JSON.stringify({ approval: after.ownerScopeApproval, recordRevision: after.recordRevision, requests: after.requests.map((r: any) => r.id), executions: after.executions.length })}`);
-    assert.deepEqual(after.ownerScopeApproval, { planVersion: 1, digest: before.planDigest, revision: null });
+    assert.deepEqual(after.ownerScopeApproval, { planVersion: 1, digest: after.planDigest, revision: null, policyRevision: 1 });
     assert.deepEqual([after.recordRevision, after.requests.map((r: any) => r.id), after.executions], [2, [sent.requestId], []], "one recorded answer, and no work started");
     await reload();
     await waitFor(`Boolean(document.querySelector('#fixedView [data-fct-card="plan-approved"]'))`, "still approved after a reload");
@@ -47,7 +48,7 @@ test("FCTUI live: Approve rough over the real socket names the inspected rough r
     const after = savedTask(dataDir, tabId);
     console.log(`FCTUI live rough on disk: ${JSON.stringify({ approval: after.ownerRoughApproval, sent: { ...sent, requestId: "…" } })}`);
     assert.equal(sent.roughRevision, before.roughRevision);
-    assert.deepEqual(after.ownerRoughApproval, { planVersion: 1, digest: before.planDigest, revision: before.roughRevision });
+    assert.deepEqual(after.ownerRoughApproval, { planVersion: 1, digest: before.planDigest, revision: before.roughRevision, policyRevision: 1 });
     assert.deepEqual([after.requests.map((r: any) => r.id), after.executions.length], [[sent.requestId], before.executions.length], "one recorded answer, and no work started");
     assert.deepEqual(await sentOf(ev, "approveLook"), [], "the old look approval is never used");
     await reload();

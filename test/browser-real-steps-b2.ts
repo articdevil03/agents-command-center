@@ -131,7 +131,8 @@ const RACE_NAMES = [
 export async function b2Audit(proxy: BrowserProxy, temp: string, folder: string, early = false) {
   const b2Port = await listen(proxy.proxy);
   const caseName = early ? "b2-notifications" : "b2", label = early ? "b2-early" : "b2";
-  const b2 = await chromeAudit({ port: b2Port, mode: "fake", folder, width: 1600, profile: join(temp, `chrome-${label}`), caseName, collect: process.env.CC_BROWSER_COLLECT === "1", virtualMs: 35_000 });
+  // Full-suite runs exhausted 35 s of virtual time before the final checks; keep every completion/count assertion.
+  const b2 = await chromeAudit({ port: b2Port, mode: "fake", folder, width: 1600, profile: join(temp, `chrome-${label}`), caseName, collect: process.env.CC_BROWSER_COLLECT === "1", virtualMs: 120_000 });
   console.log(`Browser Pack B2 acceptance audit (${label}): ${JSON.stringify(b2)}`);
   assert.equal(b2.failures?.length ?? 0, 0, `B2 call-site mutation detected: ${(b2.failures ?? []).map((item: any) => item.name).join(" | ")}`);
   assert.equal(b2.failure, undefined, `Pack B2 browser audit failed: ${b2.failure ?? JSON.stringify(b2)}`);

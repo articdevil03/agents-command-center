@@ -1,9 +1,10 @@
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { TreeDeps } from "./process-tree.ts";
+import { publishEndReceipt, stopRecordedTree, validRecord, type ProcessRecord } from "./process-receipts.ts";
 import { SWEEP_CAP_MS } from "./types.ts";
 
-export type RegistryFile = { owner: { pid: number; created: number | null }; roots: Array<{ pid: number; rootCreated: number | null; known: Array<[number, number]> }> };
+export type RegistryFile = { owner: { pid: number; created: number | null }; roots: ProcessRecord[] };
 const REGISTRY_FILE = /^\.children-(\d+)\.json$/;
 
 // Run at start: the registry files of servers that no longer exist name children that survived them. Each is killed only if it is still
@@ -41,7 +42,7 @@ async function sweepFiles(deps: Pick<TreeDeps, "list" | "kill" | "registryDir">,
   const dir = deps.registryDir?.();
   if (!dir) return;
   let names: string[];
-  try { names = readdirSync(dir).filter((name) => REGISTRY_FILE.test(name) && name !== `.children-${process.pid}.json`); } catch { return; }
+  try { names = readdirSync(dir).filter((name) => REGISTRY_FILE.test(name)); } catch { return; }
   if (!names.length) return;
   const list = await deps.list();
   if (!list) { result.unchecked = true; return; }
@@ -53,10 +54,21 @@ async function sweepFiles(deps: Pick<TreeDeps, "list" | "kill" | "registryDir">,
     try { body = JSON.parse(readFileSync(file, "utf8")) as RegistryFile; } catch { /* unreadable: removed below */ }
     if (body && Number.isSafeInteger(body.owner?.pid)) {
       const ownerCreated = alive.get(body.owner.pid);
-      const ownerAlive = ownerCreated !== undefined && (body.owner.created === null || Math.abs(ownerCreated - body.owner.created) < 2_000);
+      const ownerAlive = body.owner.pid === process.pid && (body.owner.created === null || ownerCreated === undefined)
+        || ownerCreated !== undefined && (body.owner.created === null || Math.abs(ownerCreated - body.owner.created) < 2_000);
       if (ownerAlive) return;
+      if (!Array.isArray(body.roots)) { result.unchecked = true; return; }
+      for (const root of body.roots.filter((root) => root.run)) {
+        if (!validRecord(root)) { result.unchecked = true; return; }
+        // Publishing first keeps the recovery brake on if the disk write fails.
+        const ended = await stopRecordedTree(root, { ...deps, kill: async (pid) => {
+          result.checked++; const killed = await deps.kill(pid); if (killed) result.killed++; return killed;
+        } });
+        if (!ended) { result.unchecked = true; return; }
+        try { publishEndReceipt(dir, root); } catch { result.unchecked = true; return; }
+      }
       const targets: number[] = [];
-      for (const root of Array.isArray(body.roots) ? body.roots : []) {
+      for (const root of body.roots.filter((root) => !root.run)) {
         if (Number.isSafeInteger(root?.pid) && root.rootCreated !== null && alive.get(root.pid) === root.rootCreated) targets.push(root.pid);
         for (const entry of Array.isArray(root?.known) ? root.known : []) if (Array.isArray(entry) && alive.get(entry[0]) === entry[1]) targets.push(entry[0]);
       }

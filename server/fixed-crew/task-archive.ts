@@ -1,7 +1,10 @@
+import { finishPassAudit } from "./task-pass-audit.ts";
+import { prepareTaskScratchCleanup, retryScratchCleanup } from "./task-scratch-cleanup.ts";
 import { unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { publishConfigFile } from "../config-files.ts";
-import { assertTaskComplete } from "./task-completion.ts";
+import { completedTaskSnapshot } from "./task-completion.ts";
+import { assertArchivable } from "./task-discard.ts";
 import { invalidateJournal, saveJournal, type FixedExecution, type Journal } from "./task-execution.ts";
 import { completionExecutions, executionArchiveBytes, publishExecutionArchive } from "./task-journal-archive.ts";
 import { archiveHash, archiveJson, archivePath, byteIdentity, executionArchivePath, optionalArchiveBytes,
@@ -23,7 +26,7 @@ function transactionPath(root: string, tabId: string): string {
 function manifestFor(tx: Omit<Transaction, "manifest">, reason: string, completedAt: string): ArchiveManifest {
   const task = validateTask(JSON.parse(tx.source));
   return { version: 1, tabId: tx.tabId, taskId: tx.taskId, planVersion: task.planVersion,
-    recordRevision: task.recordRevision, reason, completedAt, source: byteIdentity(tx.source), task: byteIdentity(tx.completed),
+    recordRevision: task.recordRevision, ...(finishPassAudit(task) === undefined ? {} : { passAudit: finishPassAudit(task) }), reason, completedAt, source: byteIdentity(tx.source), task: byteIdentity(tx.completed),
     executions: tx.executions.map((run) => ({ id: run.id, ...byteIdentity(executionArchiveBytes(run)) })) };
 }
 function validateTransaction(root: string, value: unknown, tabId: string): Transaction {
@@ -36,9 +39,9 @@ function validateTransaction(root: string, value: unknown, tabId: string): Trans
     || !Array.isArray(value.executions) || value.executions.length > 2000) throw new Error("Invalid rollover payload.");
   const task = validateTask(JSON.parse(value.source));
   if (task.tabId !== tabId || task.id !== value.taskId || Buffer.byteLength(value.source) > 4 * 1024 * 1024) throw new Error("Invalid rollover source.");
-  assertTaskComplete(task);
+  assertArchivable(task);
   const completed = validateTask(JSON.parse(value.completed));
-  if (archiveJson({ ...task, stage: "complete" }) !== archiveJson(completed)) throw new Error("Rollover completion history changed.");
+  if (archiveJson(completedTaskSnapshot(task)) !== archiveJson(completed)) throw new Error("Rollover completion history changed.");
   const tx = value as Transaction;
   if (archiveJson(manifestFor(tx, tx.manifest.reason, tx.manifest.completedAt)) !== archiveJson(tx.manifest)) throw new Error("Rollover manifest mismatch.");
   const before: Journal = tx.journalBefore === null ? { version: 1, activeExecutionId: null, executions: [] } : JSON.parse(tx.journalBefore);
@@ -92,6 +95,8 @@ function completeTransaction(root: string, tx: Transaction): void {
   readTaskArchive(root, tx.tabId, tx.taskId);
   verifyArchiveBytes(marker, archiveJson(tx));
   unlinkSync(marker);
+  try { retryScratchCleanup(root, tx.tabId); }
+  catch (error) { console.error(`Scratch cleanup pending: ${(error as Error).message}`); }
 }
 function verifyPublishedArchive(root: string, tx: Transaction): void {
   verifyArchiveBytes(archivePath(root, tx.tabId, tx.taskId, "source.json"), tx.source);
@@ -110,7 +115,7 @@ export function resumeTaskArchive(root: string, tabId: string): boolean {
   return true;
 }
 export function archiveFinishedTask(root: string, task: Task, source: string, journal: Journal, reason: string) {
-  text(reason); assertTaskComplete(task);
+  text(reason); assertArchivable(task);
   const executions = completionExecutions(root, task.tabId, task, journal);
   const journalFile = join(resolve(root), "executions", `${task.tabId}.json`);
   const journalBefore = optionalArchiveBytes(journalFile, 32 * 1024 * 1024)?.toString("utf8") ?? null;
@@ -120,9 +125,11 @@ export function archiveFinishedTask(root: string, task: Task, source: string, jo
   const base = { version: 1 as const, tabId: task.tabId, taskId: task.id, source,
     // Compact serialization keeps even a valid minified source at its byte
     // limit archivable. Only the stage label and final newline can add bytes.
-    completed: JSON.stringify({ ...task, stage: "complete" }) + "\n", journalBefore,
+    completed: JSON.stringify(completedTaskSnapshot(task)) + "\n", journalBefore,
     journalAfter: archiveJson({ ...journal, executions: journal.executions.filter((run) => !removed.has(run.id)) }), executions, target: "null\n" as const };
   const tx = validateTransaction(root, { ...base, manifest: manifestFor(base, reason, new Date().toISOString()) }, task.tabId);
+  try { prepareTaskScratchCleanup(root, task.tabId, task.id); }
+  catch (error) { console.error(`Scratch cleanup intent unavailable: ${(error as Error).message}`); }
   publishImmutable(transactionPath(root, task.tabId), archiveJson(tx));
   completeTransaction(root, tx);
   return readTaskArchive(root, task.tabId, task.id);

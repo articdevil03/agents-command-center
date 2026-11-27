@@ -35,6 +35,13 @@ async function fixture(t: any, native = false) {
   if (native) git("add", "other.txt");
   const calls: string[][] = [];
   let intercept: ((args: string[], op: any) => any) | undefined;
+  const originalOffer = fixedDependencies.shippingOffer;
+  // These command-path unit tests keep discovery stable. Pack A.3 tests run
+  // the live offer and consent boundaries against real Git repositories.
+  const facts = { tabId: "alpha-dev", project: "a".repeat(64), repository: true, branch: "main", commit: true, push: true,
+    destination: { repository: "a".repeat(64), localBranch: "main", remote: "origin", destinationBranch: "main", displayUrl: "https://example.com/repo", pushIdentity: "b".repeat(64) }, defaults: ["commit" as const] };
+  const offer = native ? await originalOffer("alpha-dev", work) : { ...facts, digest: fixedDependencies.digest(facts) };
+  if (!native) fixedDependencies.shippingOffer = async () => offer;
   const original = fixedDependencies.runGitCommand;
   fixedDependencies.runGitCommand = async (op, _folder, args) => {
     calls.push(Array.from(args));
@@ -72,7 +79,7 @@ async function fixture(t: any, native = false) {
   };
   let server: any;
   try { server = await loadFixed({ skipHealth: true, testRoot: join(root, "data"), serverSource: source }); }
-  finally { fixedDependencies.runGitCommand = original; }
+  finally { fixedDependencies.runGitCommand = original; fixedDependencies.shippingOffer = originalOffer; }
   connect(server); server.createTabLeader("alpha-dev"); t.after(() => server.stopLeaderSession("alpha-dev"));
   const tab = server.tabLocation("alpha-dev").tab; tab.folder = work;
   const store = server.fixedTasks;
@@ -81,7 +88,7 @@ async function fixture(t: any, native = false) {
   const expected = () => { const task = store.get(tab.id); return { tabId: tab.id, taskId: task.id, planVersion: task.planVersion,
     recordRevision: task.recordRevision, requestId: `request-${++request}` }; };
   const apply = (event: any, actor = store.actor("leader", "test-leader")) => store.apply(expected(), event, actor);
-  apply({ type: "approvePlan" }, store.actor("owner"));
+  apply({ type: "approvePlan", shipping: ["commit", "push"], offerDigest: offer.digest, shippingOffer: offer }, store.actor("owner"));
   const action = (kind: string) => ({ kind, route: "normal", change: "none" });
   function reviewed() {
     for (const kind of ["build", "check", "review"]) {

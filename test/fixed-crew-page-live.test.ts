@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { editorTestMs, J, withPage, skipped, click, setValue, type Page } from "
 // answer a version check for Claude and Codex, CC_SKIP_DISCOVERY=1, CC_SKIP_LEADER_CHECK=1), nothing is delivered by hand, and every
 // claim of saving is checked in the server's own workspaces.json and again after a page reload.
 
-const SAME_MODEL = "The same model will build and review. A second AI provider can make reviews stronger.";
+const SAME_MODEL = "With the models chosen here, the same model will build and review. A second AI provider can make reviews stronger.";
 const EXTRA = "Live extra </textarea> &amp; keep it literal";
 const ROW = (slot: string) => `#setModal [data-fc-row="${slot}"]`;
 const text = (ev: Page["ev"], selector: string): Promise<string> => ev(`document.querySelector(${J(selector)})?.textContent??null`);
@@ -65,12 +66,20 @@ test("FCUI live: a fresh install over the real socket starts unassigned, Check a
     await click(ev, `${ROW("coder")} [data-fc-save]`);
     await waitFor(`document.querySelector(${J(`${ROW("coder")} .fc-extra-status`)}).textContent==="Saved"`, "the extra instructions were saved");
     assert.equal(diskTab(fixed.id).fixedCrew.roleExtras.coder, EXTRA, "the literal text is on disk");
-    // A real refusal: more than the server's 8 KiB keeps the text and writes nothing.
+    // The page refuses oversize text before sending; the real server independently refuses a forged request too.
     const long = "x".repeat(9000);
+    const writesBefore = await ev("__sent.filter(m=>m.type==='setCrewRoleExtra').length");
     await typeExtra(ev, page, "planner", long);
+    assert.equal(await ev(`document.querySelector(${J(`${ROW("planner")} [data-fc-save]`)}).disabled`), true, "FOUND over-limit Save is disabled");
     await click(ev, `${ROW("planner")} [data-fc-save]`);
-    await waitFor(`document.querySelector(${J(`${ROW("planner")} .fc-extra-status`)}).textContent.startsWith("Not saved:")`, "the server refused the long text");
-    console.log(`FCUI live refusal: ${await text(ev, `${ROW("planner")} .fc-extra-status`)}`);
+    assert.equal(await ev("__sent.filter(m=>m.type==='setCrewRoleExtra').length"), writesBefore, "the UI refusal sends nothing");
+    assert.match(await text(ev, `${ROW("planner")} .fc-bytes`), /808 bytes too long \(9,000 of 8,192\)/, "FOUND visible byte refusal reason");
+    await ev(`(()=>{window.__oversizeReply=null;const receive=e=>{const m=JSON.parse(e.data);if(m.requestId==='fc-live-too-long'){__oversizeReply=m;socket.removeEventListener('message',receive)}};socket.addEventListener('message',receive);send({type:'setCrewRoleExtra',requestId:'fc-live-too-long',tabId:${J(fixed.id)},slot:'planner',text:${J(long)}});return true})()`);
+    await waitFor("window.__oversizeReply!==null", "FOUND real server over-limit reply");
+    const refusal = await ev("window.__oversizeReply");
+    assert.equal(refusal.type, "error", "the real server independently refuses the long text");
+    assert.match(refusal.message, /Extra instructions are too long/);
+    console.log(`FCUI live refusal: ${refusal.message}`);
     assert.equal(await ev(`document.querySelector(${J(`${ROW("planner")} .fc-extra`)}).value.length`), 9000, "the typed text stays");
     assert.equal(diskTab(fixed.id).fixedCrew.roleExtras.planner, undefined, "nothing was written");
     // A fresh page reads everything back from the server.

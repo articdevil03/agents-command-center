@@ -44,7 +44,7 @@ test("P26F report refuses different CLI blocks", { timeout: 300_000 }, async () 
   const f = await reportsServer();
   try {
     // Valid identity and schema in both blocks, different payloads: never first-wins, last-wins, a merge or a deduplication by identity.
-    const different = await planned(f, { variant: "different" });
+    const different = await planned(f, { variant: "different-stdout" });
     const before = unchanged(f);
     refuses(await different.accept(), /Worker report blocks differ/, "different payloads");
     assert.deepEqual(unchanged(f), before, "a refusal changes no task and no journal fact");
@@ -66,6 +66,17 @@ test("P26F report refuses different CLI blocks", { timeout: 300_000 }, async () 
     } finally { rmSync(marker, { force: true }); }
     assert.equal(f.task(), null);
     console.log("REPORT MATRIX refused: different duplicate blocks, foreign identity, malformed block, failed run, unknown tree end");
+  } finally { await f.close(); }
+});
+
+test("A6 native report ignores a conflicting stderr echo", { timeout: 300_000 }, async () => {
+  const f = await reportsServer();
+  try {
+    const run = await planned(f, { variant: "different" });
+    const accepted = await run.accept();
+    console.log("A6 stdout-owned native report:", accepted.ok, accepted.value?.source);
+    assert.equal(accepted.ok, true, accepted.text);
+    assert.equal(f.task().source, "planner");
   } finally { await f.close(); }
 });
 

@@ -11,13 +11,13 @@
   "scripts": {
     "start": "node server/index.ts",
     "app": "electron electron/main.js",
-    "test": "node --import ./test/crash-catcher-self.ts --test test/*.test.ts",
+    "test": "node scripts/live-data-guard.mjs",
     "dist": "node scripts/dist.mjs",
     "dist:installer": "node scripts/dist-installer.mjs",
     "dist:smoke": "node scripts/packaged-smoke.mjs",
     "dist:proof": "node scripts/packaged-smoke-proof.mjs",
     "export:public": "node scripts/export-public.mjs",
-    "verify": "node scripts/line-cap.mjs && node scripts/config-guard.mjs"
+    "verify": "node scripts/line-cap.mjs && node scripts/live-data-guard.mjs --verify"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.1.0",

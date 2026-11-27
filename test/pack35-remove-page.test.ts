@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
 const source = readFileSync(new URL("../public/app/11-settings-render.js", import.meta.url), "utf8");
+// The click handler (the "actual listener" slices below) moved to public/app/10a-settings-editors.js; the row markup stays in 11-settings-render.js.
+const editors = readFileSync(new URL("../public/app/10a-settings-editors.js", import.meta.url), "utf8");
 test("Settings offers Remove only for installed managed OpenCode and Copilot, with running and failure states", () => {
   const facts: any = { installed: true, managedInstall: true, supportedVersion: true, registered: true };
   const state = { cliCatalog: [], settings: { catalogTools: { opencode: facts, copilot: facts, claude: facts }, tools: {} } };
@@ -29,7 +31,7 @@ test("Settings offers Remove only for installed managed OpenCode and Copilot, wi
 });
 
 test("Settings actual Remove listener asks once, cancel sends nothing, confirmed action sends fixed IDs only", () => {
-  const start = source.indexOf('      const action = button.dataset.settingAction;'), end = source.indexOf('\n    }));', start);
+  const start = editors.indexOf('      const action = button.dataset.settingAction;'), end = editors.indexOf('\n    }));', start);
   assert.ok(start > 0 && end > start, "actual Settings listener FOUND");
   for (const [cli, retry] of [["opencode", false], ["copilot", false], ["copilot", true], ["claude", false]] as const) {
     const messages: any[] = [], confirmations: any[] = []; let confirm: (() => void) | undefined;
@@ -39,7 +41,7 @@ test("Settings actual Remove listener asks once, cancel sends nothing, confirmed
       confirmAction: (options: any, run: () => void) => { confirmations.push(JSON.parse(JSON.stringify(options))); confirm = run; },
       sendSettingsAction: (key: string, payload: any) => { messages.push({ key, payload: JSON.parse(JSON.stringify(payload)) }); return "sent"; },
     });
-    runInContext(`(() => { ${source.slice(start, end)} })()`, context);
+    runInContext(`(() => { ${editors.slice(start, end)} })()`, context);
     assert.deepEqual(messages, [], "cancel leaves everything alone");
     if (cli === "claude") { assert.deepEqual(confirmations, []); continue; }
     assert.deepEqual(confirmations, [{ title: `Remove ${cli === "copilot" ? "GitHub Copilot" : "OpenCode"} from this PC?`,

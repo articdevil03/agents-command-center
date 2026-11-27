@@ -123,10 +123,13 @@ test("FCXC real server restart interrupts crash snapshots without replaying writ
     assert.equal(read.value.task.stage, "interrupted");
     for (const kind of ["build", "checkpoint", "commit", "push"]) {
       assert.equal(read.value.task.executions.find((e: any) => e.kind === kind).status, "interrupted", kind);
-      assert.equal(read.value.executions.find((e: any) => e.kind === kind).status, "interrupted", kind);
+      const recovered = read.value.executions.find((e: any) => e.kind === kind);
+      assert.equal(recovered.status, kind === "build" ? "failed" : "interrupted", kind);
+      assert.equal(recovered.processEnded, kind === "build", "only the real worker has a matching tree-end receipt");
+      assert.equal(recovered.consumed, false, "restart never accepts execution evidence");
       assert.equal((await f.action(kind)).ok, false, `${kind} is never repeated after restart`);
     }
-    assert.equal(journal(f).activeExecutionId, build.value.runId);
+    assert.equal(journal(f).activeExecutionId, null, "the matching receipt clears the real build reservation; receiptless rows remain held");
     assert.equal(children(f).filter((e) => e.worker && e.event === "start").length, starts);
     assert.equal(existsSync(join(f.server.temp, "git-observed.jsonl")), false, "no checkpoint, commit or push command ran");
   } finally { await f.close(); }

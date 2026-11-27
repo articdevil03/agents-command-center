@@ -4,7 +4,7 @@ import type { DialogPage } from "./browser-dialog-page.ts";
 export async function seatPointerProbes(page: DialogPage) {
   const { evaluate, sendPage } = page;
   // Real pointer input (press, then release, like a person): the card closes on pointerdown, and the press must still become a click.
-  const point = (selector: string) => evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+  const point = (selector: string) => evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(selector)});b.scrollIntoView({block:"nearest",behavior:"instant"});const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
   const realClick = async (selector: string) => {
     const where = await point(selector);
     await sendPage("Input.dispatchMouseEvent", { type: "mouseMoved", ...where });
@@ -14,7 +14,7 @@ export async function seatPointerProbes(page: DialogPage) {
   const name = (slot: string) => `#crew [data-seat-id="${slot}"] [data-seat-open]`;
   const pic = (slot: string) => `#crew [data-seat-id="${slot}"] [data-seat-pic]`;
   await evaluate('(()=>{const b=document.querySelector("#view [data-back-chat], #view [data-chat-live]");if(b)b.click();return true})()');
-  const workers: string[] = await evaluate('[...document.querySelectorAll("#crew .seat")].map((row)=>row.dataset.seatId).filter((slot)=>slot!=="leader")');
+  const workers: string[] = await evaluate('[...document.querySelectorAll("#crew .seat")].filter((row)=>row.querySelector("[data-seat-pic]")&&row.querySelector("[data-seat-open]")).map((row)=>row.dataset.seatId).filter((slot)=>slot!=="leader")');
   assert.ok(workers.length >= 2 && workers.includes("coder"), `the rail has workers: ${workers}`);
   // The card opens below its picture and covers the rows under it: open the LAST worker's card, then press a worker row above it.
   const lower = workers.at(-1)!, upper = workers[0];

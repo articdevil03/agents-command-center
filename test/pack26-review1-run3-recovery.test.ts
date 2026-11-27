@@ -8,12 +8,23 @@ import { recoveryGitFixture } from "./pack26-review1-run3-recovery-helpers.ts";
 import { deliveryFixture } from "./pack26-review1-run3-delivery-helpers.ts";
 import { saveJournal } from "../server/fixed-crew/task-execution.ts";
 
+test("A6 real reconciliation refuses a held runner before contradictory ended journal facts", async (t) => {
+  const f = await recoveryFixture(t, { running: true }), before = f.disk();
+  assert.equal(f.server.isRunning(f.runId), true, "the actual fixture runner still owns this run");
+  const handler = f.specs.find((spec: any) => spec.name === "reconcile_task_execution")!.handler;
+  await assert.rejects(() => handler({ expected: f.expected(), runId: f.runId, reason: "Check held runner" }), (error: any) => {
+    console.log("A6 held runner refusal matched:", error.message);
+    return /The runner still holds this execution as running/.test(error.message);
+  });
+  assert.deepEqual(f.disk(), before);
+});
+
 test("P26R3R tool confirmed recovery durably abandons evidence and releases another tab", async (t) => {
   const f = await recoveryFixture(t);
   const before = f.server.fixedTasks.get(f.tabId);
   const read = await runLeaderTool(f.specs, "get_fixed_task", {});
   assert.equal(read.isError, false); assert.equal(JSON.parse(read.text).executions.at(-1).processEnded, true);
-  assert.equal(f.specs.length, 9);
+  assert.equal(f.specs.length, 14);
   const result = await f.call(); assert.equal(result.isError, false, result.text);
   const task = f.server.fixedTasks.get(f.tabId), run = task.executions.at(-1), journal = f.journal();
   assert.equal(run.status, "failed"); assert.equal(run.processEnd, "confirmed");

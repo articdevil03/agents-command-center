@@ -120,7 +120,7 @@
     if ($("confirmModal").hidden) return false;
     window.__ccConfirms.push(`${text("#confirmTitle")} ${text("#confirmBody")}`);
     if (window.__ccConfirmResult === false) $("confirmCancel").click();
-    else { const phrase = $("confirmPhrase").dataset.phrase; if (phrase) $("confirmPhrase").value = phrase; $("confirmOk").click(); }
+    else { const phrase = $("confirmPhrase").dataset.phrase; if (phrase) { $("confirmPhrase").value = phrase; $("confirmPhrase").dispatchEvent(new Event("input", { bubbles: true })); } $("confirmOk").click(); }
     return true;
   };
   window.__ccHarness = { audit, auditNode, query, collectFailures, collectWaitTimeout, fail, check, dropSocket, waitFor, waitForServerReply, text, $, requireElement, toastVisible, waitToastVisible, installTenSecondClock, latestTab, leaderNameOf, clickTab, openTabMenu, clickMenuItem, showChat, openSeatView, openSeatCard, openProjectMenu, pickProject, openInbox, openRequests, openChatMenu, pressEscape, confirmIfAsked };

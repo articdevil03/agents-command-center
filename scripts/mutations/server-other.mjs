@@ -106,8 +106,8 @@ export const serverOtherMutations = [
   // ---- brand-picker pack: six findings, two P1 ----------------------------
   // Item 1, guard 2: buildCommand is the last gate before shell:true and must
   // validate every interpolated value itself, not trust an upstream caller.
-  ["guard-buildcommand-validates-model","server/runner.ts","  if (!isValidModel(run.cli, run.model)) throw new Error(`buildCommand: refusing invalid model for the ${run.name} position: ${run.model}`);\n",""],
-  ["guard-buildcommand-validates-effort","server/runner.ts","  if (!isValidEffort(run.cli, run.effort, run.model)) throw new Error(`buildCommand: refusing invalid effort for the ${run.name} position: ${run.effort}`);\n",""],
+  ["guard-buildcommand-validates-model","server/runner/command.ts","  if (!isValidModel(run.cli, run.model)) throw new Error(`buildCommand: refusing invalid model for the ${run.name} position: ${run.model}`);\n",""],
+  ["guard-buildcommand-validates-effort","server/runner/command.ts","  if (!isValidEffort(run.cli, run.effort, run.model)) throw new Error(`buildCommand: refusing invalid effort for the ${run.name} position: ${run.effort}`);\n",""],
   // Item 1, layer 3: discovery output is untrusted -- a line that doesn't
   // look like a real "provider/model" id must never survive into the
   // suggestion list the seat-kind cascade assigns from unvalidated.
@@ -118,9 +118,7 @@ export const serverOtherMutations = [
   // write via a shell command -- live-verified per CLI (see runner.ts's own
   // comments). Dropping any one of these three reproduces exactly the
   // boundary that failed live before the fix.
-  ["guard-claude-readonly-disallowed-tools", "server/runner.ts",
-    'const CLAUDE_READ_ONLY_FLAGS = "--permission-mode plan --permission-prompts none --disallowedTools Bash,PowerShell,Edit,MultiEdit,Write,NotebookEdit";',
-    'const CLAUDE_READ_ONLY_FLAGS = "--permission-mode plan --permission-prompts none";'],
+  ["guard-claude-readonly-disallowed-tools","server/runner/command.ts","const CLAUDE_READ_ONLY_FLAGS = \"--permission-mode plan --permission-prompts none --disallowedTools Bash,PowerShell,Edit,MultiEdit,Write,NotebookEdit\";","const CLAUDE_READ_ONLY_FLAGS = \"--permission-mode plan --permission-prompts none\";"],
   ["guard-opencode-reviewer-deny-bash", "server/runner-crew.ts", "permission: { edit: \"deny\", bash: run.executionCapability === \"run-commands\" ? \"allow\" : \"deny\" },", "permission: { edit: \"deny\" },"],
   // Item 3, guard 4: the cascade must produce a model that is actually valid
   // for the TARGET kind -- opencode requires a "provider_id/model_id" shape,
@@ -201,14 +199,14 @@ export const serverOtherMutations = [
   ["guard-topbar-snd-pop-srv-default-100","server/config-prefs.ts","bellEnabled: false, bellVolume: 100, previewUrl","bellEnabled: false, bellVolume: 50, previewUrl"],
   ["guard-topbar-snd-pop-srv-key-accepted","server/config-prefs.ts","  if (key === \"bellVolume\") {","  if (key === \"bell-volume\") {"],
   ["guard-topbar-snd-pop-srv-setter","server/config-prefs.ts","return { ok: true, prefs: { ...prefs, bellVolume: value } };","return { ok: true, prefs };"],
-  ["guard-pack2-runner-leftover-cleanup-at-run-end","server/runner.ts","const swept = watch.sweep(entry.exitedAt ?? Date.now()).then((killed) => {","const swept = Promise.resolve(0).then((killed) => {"],
+  ["guard-pack2-runner-leftover-cleanup-at-run-end","server/runner.ts","const swept = watch.sweep(entry.exitedAt ?? Date.now(), Boolean(run.tabId)).then((killed) => {","const swept = Promise.resolve(0).then((killed) => {"],
   ["guard-pack2-damaged-chat-opens-empty","server/chat-store.ts","    catch { return { messages: [], revision: 0, savedRevision: 0 }; }","    catch (err) { throw err; }"],
   ["guard-pack2-damaged-chat-clear-sets-file-aside","server/chat-store.ts","    keepBadCopy(path);\n    unlinkSync(path);\n","    return false;\n"],
   ["guard-pack2-r1-runner-unchecked-cleanup-says-so", "server/runner.ts", "if (killed === null) return unchecked();\n", "if (killed === null) return;\n"],
   ["guard-runner-stderr-tail-logged","server/runner.ts","const stream = createSecretStream(secrets, { onDelta: (text) => { appendLog(text); cb.onOutput(run, text); } });","const stream = createSecretStream(secrets, { onDelta: (text) => { cb.onOutput(run, text); } });"],
   ["guard-dismissed-runs-201-retained","server/config-prefs.ts","return { ok: true, prefs: { ...prefs, dismissedRuns: [...value] } };","return { ok: true, prefs: { ...prefs, dismissedRuns: value.length === 201 ? [] : [...value] } };"],
   ["guard-runner-stdouttail-log-and-output","server/runner.ts","      else emit(stdoutTail);\n","      else { void stdoutTail; }\n"],
-  ["guard-runner-stderrtail-log-and-output","server/runner.ts","      emit(stderrTail);\n      if (codexState) emitCodexTokenDeltas(scanCodexTokens(codexState, stderrTail));","      if (codexState) emitCodexTokenDeltas(scanCodexTokens(codexState, stderrTail));"],
+  ["guard-runner-stderrtail-log-and-output","server/runner.ts","      stderrStream.emitDelta(stderrTail);\n      if (codexState) emitCodexTokenDeltas(scanCodexTokens(codexState, stderrTail));","      if (codexState) emitCodexTokenDeltas(scanCodexTokens(codexState, stderrTail));"],
   ["guard-killrun-no-pid-refused", "server/runner.ts", "if (!entry || !entry.proc.pid) return false;", "if (!entry) return false;\n  if (!entry.proc.pid) return true;"],
   ["disk-seat-id-control-char","server/process-types.ts","    if (code < 0x20 || code === 0x7f) return false;\n",""],
   ["seat-id", "server/config.ts", "if (!isObject(project) || !validSlug(project.id) ||", "if (!isObject(project) ||"],
@@ -286,7 +284,7 @@ export const serverOtherMutations = [
   ["guard-pack15-sweep-wait-covers-list-and-kill","server/runner/lifecycle.ts","const SWEEP_WAIT_MS = LIST_TIMEOUT_MS + KILL_TIMEOUT_MS + 1000;","const SWEEP_WAIT_MS = 4000;"],
   ["guard-pack15-sweep-wait-call-site","server/runner.ts","setTimeout(resolveBound, SWEEP_WAIT_MS)","setTimeout(resolveBound, 4000)"],
   ["guard-pack15-unreadable-list-says-unchecked","server/runner.ts","if (killed === null) return unchecked();",""],
-  ["guard-pack17-adapter-mode-bypass-only","server/leader-acp.ts","mode === \"bypass\"),","true),"],
+  ["guard-pack17-adapter-mode-bypass-only","server/leader-acp.ts","!dead && mode === \"bypass\"","!dead"],
   ["guard-pack17-session-at-start","server/leader-acp.ts","    cb.onSession?.(sessionId);\n    const modelOption","    const modelOption"],
   ["guard-pack17-session-at-turn-end","server/leader-acp.ts","      cb.onSession?.(sessionId!);\n",""],
   ["guard-pack17-permission-rejected-in-bypass","server/leader-acp.ts","write({ id, result: { outcome: { outcome: \"selected\", optionId: pick.optionId } } }); return; }","write({ id, result: { outcome: { outcome: \"cancelled\" } } }); return; }"],
@@ -296,7 +294,7 @@ export const serverOtherMutations = [
   ["guard-pack17-step-from-title","server/leader-acp.ts","activity.start(id, acpToolStep(update.kind))","activity.start(id, { label: String(update.title), helper: false })"],
   ["guard-pack17-model-not-reported","server/leader-acp.ts","if (modelName) cb.onModel?.(modelName); }"," }"],
   ["guard-pack17-http-assumed","server/leader-acp.ts","const http = caps.mcpCapabilities?.http === true;","const http = true;"],
-  ["guard-pack17-runner-default","server/runner.ts","    default:\n      throw new Error(`No start command is available for the ${run.name} position. Choose its CLI in Settings.`);\n",""],
+  ["guard-pack17-runner-default","server/runner/command.ts","    default:\n      throw new Error(`No start command is available for the ${run.name} position. Choose its CLI in Settings.`);\n",""],
   ["guard-pack17-shell-chars-allowed","server/config-acp.ts","const ACP_ARG = /^[A-Za-z0-9._:=/@+,-]{1,120}$/;","const ACP_ARG = /^[^\u0000-\u001f]{1,120}$/;"],
   ["guard-pack17-program-path-allowed","server/config-acp.ts","const ACP_PROGRAM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;","const ACP_PROGRAM = /^[^\u0000-\u001f]{1,64}$/;"],
   ["guard-pack17-model-not-redacted","server/leader-acp.ts","modelName = safe(modelOption.currentValue, 100) || null;","modelName = clean(modelOption.currentValue, 100) || null;"],
@@ -316,8 +314,8 @@ export const serverOtherMutations = [
   ["p18-gate-caps","server/process-types.ts","label: cli.slice(4), advisor: false, readOnlyEnforced: false","label: cli.slice(4), advisor: false, readOnlyEnforced: true"],
   ["p18-bridge-keeps-alive","server/leader-bridge.ts","    try { entry.onCall?.(); } catch { /* noting a call never changes its answer */ }\n","\n"],
   ["p18-bridge-per-run","server/leader-bridge.ts","    entries.set(key, entry);","    entries.clear(); entries.set(key, entry);"],
-  ["p18-runner-advisor-flag","server/runner.ts","--effort ${run.effort}${advisor} ${mode}","--effort ${run.effort} ${mode}"],
-  ["p18-runner-advisor-check","server/runner.ts","run.advisor !== undefined && !isValidModel(\"claude\", run.advisor)","false"],
+  ["p18-runner-advisor-flag","server/runner/command.ts","--effort ${run.effort}${advisor} ${mode}","--effort ${run.effort} ${mode}"],
+  ["p18-runner-advisor-check","server/runner/command.ts","run.advisor !== undefined && !isValidModel(\"claude\", run.advisor)","false"],
   ["p18-acp-worker-done","server/runner.ts","entry.outcome ??= \"done\"; leader?.stop();","leader?.stop();"],
   ["p18-acp-worker-log","server/runner.ts","const note = (text: string): void => emit(text);","const note = (text: string): void => { cb.onOutput(run, text); };"],
   ["p18-acp-worker-noshell","server/runner.ts","(spawnFn as unknown as AcpSpawn)(program, args, options)","(spawnFn as any)([program, ...args].join(\" \"), { ...options, shell: true })"],

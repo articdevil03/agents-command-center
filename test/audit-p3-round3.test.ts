@@ -1,13 +1,15 @@
+import { fixtureLeaderOptions } from "./crew-only-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { importWithTempDataRoot, scratchDir } from "./temp-root.ts";
 
-const { modules: { buildLeaderOptions, knownLeaderStartFailure, plainOpencodeFailure } } = await importWithTempDataRoot(async () => ({
+const { modules: { buildLeaderOptions: originalLeaderOptions, knownLeaderStartFailure, plainOpencodeFailure } } = await importWithTempDataRoot(async () => ({
   buildLeaderOptions: (await import("../server/leader.ts")).buildLeaderOptions,
   knownLeaderStartFailure: (await import("../server/main/leader-turn.ts")).knownLeaderStartFailure,
   plainOpencodeFailure: (await import("../server/leader-opencode/errors.ts")).plainOpencodeFailure,
 }));
+const buildLeaderOptions = fixtureLeaderOptions(originalLeaderOptions);
 const folder = scratchDir();
 function fixture(mode: "ask" | "accept" | "bypass", tools?: { mcpServers: Record<string, never>; allowedTools: string[] }) {
   const asks: string[] = [];

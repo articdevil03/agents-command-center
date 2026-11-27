@@ -5,7 +5,7 @@
 // JC3 Save's history has it, JC4 the chat store keeps and checks the job field across reload and Clear+Undo.
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fixedServer } from "./fixed-crew-execution-helpers.ts";
@@ -79,14 +79,13 @@ test("JC2 a stored job brief is told in full once to the leader on its first tur
 });
 
 test("JC3 Save's history log holds the stored Planner brief and the leader's reply, and no plain notice", { timeout: 120_000 }, async () => {
-  // The handover file is made newer than Save's start so the Save counts.
+  // Only the app tool receipt can confirm the replacement, independent of file timestamps.
   const handover = join(f.server.work, ".command-center", ID, "RESUME.md");
   mkdirSync(dirname(handover), { recursive: true });
-  writeFileSync(handover, "handover");
-  const future = new Date(Date.now() + 60_000);
-  utimesSync(handover, future, future);
+  writeFileSync(handover, "previous handover");
   f.c.send({ type: "save", tabId: ID });
   await f.c.wait(() => f.c.messages.find((m) => m.type === "saved" && m.tabId === ID), "Save done", 60_000);
+  assert.equal(readFileSync(handover, "utf8"), "handover");
   const logs = join(f.server.data, "logs");
   const logName = readdirSync(logs).find((name) => name.startsWith(`${ID}.leader-`) && name.endsWith(".log"));
   assert.ok(logName, `Save left a history log in ${logs}`);

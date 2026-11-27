@@ -77,6 +77,7 @@ test("OpenCode leader: a failed provider read is tried again on the next turn in
     let start = h.chat("one"); await h.wait(() => h.turnEnded(start).length === 1, "first turn"); await h.idle();
     assert.equal(h.tab().leaderUsage.contextWindow, null, "the failed read leaves this turn's window unknown");
     start = h.chat("two"); await h.wait(() => h.turnEnded(start).length === 1, "second turn");
+    await h.wait(() => h.tab().leaderUsage.contextWindow === 200000, "retried provider usage state");
     assert.equal(h.tab().leaderUsage.contextWindow, 200000, "the next turn read it again");
     assert.equal(h.cliEntries().filter((e) => e.path === "/config/providers").length, 2);
   });

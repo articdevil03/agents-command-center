@@ -28,7 +28,7 @@ test("a corrupted saved Qwen endpoint refuses the actual ACP leader launch befor
   const service = new SettingsService({ dataRoot: root, credentialStore: store });
   const connection = catalogProfile(catalogTool("qwen"));
   const errors: string[] = []; let spawns = 0;
-  const leader = createAcpLeader({ model: "default", effort: "default" }, root, { onDelta() {}, onDone() {}, onUsage() {}, onError: (message) => errors.push(message) }, {
+  const leader = createAcpLeader({ model: "default", effort: "default" }, root, { onDelta() {}, onDone() {}, onUsage() {}, onError: (message) => errors.push(message) }, { crewOnly: () => false, 
     cli: connection, loadKey: async () => { await service.cliKeys.prepareConnection(connection); return service.cliKeys.launch(connection); },
     spawnFn: () => { spawns++; assert.fail("A changed endpoint must not launch"); },
   });
@@ -72,7 +72,7 @@ for (const tool of Object.keys(CLI_KEY_PROFILES)) {
       let done = false;
       leader = createAcpLeader({ model: "default", effort: "default" }, home, {
         onDelta: (t) => output.push(t), onError: (t) => errors.push(t), onUsage() {}, onDone() { done = true; },
-      }, { cli: connection, loadKey: async () => { await service.cliKeys.prepareConnection(connection); return service.cliKeys.launch(connection); }, spawnFn: spawnFake });
+      }, { crewOnly: () => false, cli: connection, loadKey: async () => { await service.cliKeys.prepareConnection(connection); return service.cliKeys.launch(connection); }, spawnFn: spawnFake });
       leader.send("synthetic prompt");
       await until(() => done || errors.length > 0); assert.deepEqual(errors, []); assert.equal(done, true);
       leader.stop(); await until(() => children.every((c) => c.exitCode !== null || c.signalCode !== null));

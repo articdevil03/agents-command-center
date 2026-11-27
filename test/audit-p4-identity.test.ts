@@ -1,3 +1,4 @@
+import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -7,10 +8,15 @@ import { resolveOwnedRoot, assertOwnedPath } from "../server/owned-path.js";
 
 function fixture(t: any) {
   const base = fs.mkdtempSync(join(tmpdir(), "cc-p4-identity-"));
-  const first = join(base, "first"), second = join(base, "second");
-  fs.mkdirSync(first); fs.mkdirSync(second);
-  t.after(() => { fs.rmdirSync(first); fs.rmdirSync(second); fs.rmdirSync(base); });
-  return { base, first, second };
+  try {
+    const first = join(base, "first"), second = join(base, "second");
+    fs.mkdirSync(first); fs.mkdirSync(second);
+    t.after(() => { fs.rmdirSync(first); fs.rmdirSync(second); fs.rmdirSync(base); });
+    return { base, first, second };
+  } catch (error) {
+    removeWithRetry(base);
+    throw error;
+  }
 }
 
 test("P4 directory identities are exact strings, stable across calls and distinct between directories", (t) => {

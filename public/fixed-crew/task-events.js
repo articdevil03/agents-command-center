@@ -14,7 +14,10 @@
     const taskState = FC.createTaskState();
     const archives = new Map(); // tabId -> Finished tasks state (blankArchive)
     const archive = { of: (tabId) => archives.get(tabId) ?? null, signature: (tabId) => archives.get(tabId)?.version ?? 0, takeFocus };
-    const view = FC.createTaskView(page, taskState, crewView, archive);
+    // Pack A, A5: owner recovery of tracked runs and the Leader Continue card (process-recovery.js, task-continuation.js).
+    const recovery = FC.createProcessRecovery?.(page) ?? null, continuation = FC.createTaskContinuation?.(page) ?? null;
+    const passAudit = FC.createPassAudit?.(page, () => rerender()) ?? null; // Pack B: the owner's PASS audit (public/work-rules/pass-audit.js)
+    const view = FC.createTaskView(page, taskState, crewView, archive, { recovery, continuation, passAudit });
     const { pending } = taskState;
     let last = null; // the tab and visibility the page drew last
 
@@ -32,7 +35,7 @@
     function render(tab, show) {
       last = { tabId: tab?.id ?? null, show };
       pruneArchives();
-      if (!page.connected()) { taskState.disconnected(); archivesDisconnected(); }
+      if (!page.connected()) { taskState.disconnected(); archivesDisconnected(); recovery?.disconnected(); continuation?.disconnected(); passAudit?.disconnected(); }
       else if (tab?.fixedCrew && !tab.fixedCrew.unavailable && taskState.wantDetail(tab)) fetchDetail(tab);
       view.render(tab, show);
     }
@@ -44,11 +47,29 @@
       const key = taskState.approvalKey(tab.id, current.task.id, current.task.planVersion, kind);
       if (!canApprove(current) || pending.has(key)) return;
       const requestId = page.newRequestId(), task = current.task;
-      const approvalMessage = { type: kind === "rough" ? "approveFixedRough" : "approveFixedPlan", requestId, tabId: tab.id, taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision, ...(kind === "rough" ? { roughRevision: task.roughRevision } : {}) };
+      const shipping = kind === "plan" && taskState.shippingEditable(task) ? taskState.shippingFor(tab) : null;
+      if (kind === "plan" && taskState.shippingEditable(task) && !shipping) return;
+      const approvalMessage = { type: kind === "rough" ? "approveFixedRough" : "approveFixedPlan", requestId, tabId: tab.id, taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision, ...(kind === "rough" ? { roughRevision: task.roughRevision } : {}),
+        ...(shipping ? { shipping: shipping.selected, offerDigest: shipping.offer.digest } : {}) };
       taskState.begin({ requestId, tabId: tab.id, taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision, roughRevision: kind === "rough" ? task.roughRevision : null, kind, lost: false });
       const sent = page.send(approvalMessage);
       if (!sent) taskState.notSent(key, requestId);
       rerender();
+    }
+    // Discard this plan: the app's usual confirm step, then one owner message naming exactly the plan on the card.
+    function discard(tab, opener) {
+      const current = currentFor(tab, "discard");
+      if (!current?.task?.discardable || !current.fresh || !current.connected || current.blocked || tab.fixedTask?.planningPending) return;
+      const task = current.task, key = taskState.approvalKey(tab.id, task.id, task.planVersion, "discard");
+      if (pending.has(key)) return;
+      page.confirmAction({ title: "Discard this plan?", body: "The plan is removed and nothing is built, committed or pushed. Command Center cleans up the Planner's temporary files and the tab is ready for a new task.", ok: "Discard plan", danger: true }, () => {
+        const live = page.findTab(tab.id), now = live && currentFor(live, "discard");
+        if (!now?.task?.discardable || now.task.id !== task.id || now.task.planVersion !== task.planVersion || now.task.recordRevision !== task.recordRevision || pending.has(key)) return;
+        const requestId = page.newRequestId();
+        taskState.begin({ requestId, tabId: tab.id, taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision, roughRevision: null, kind: "discard", lost: false });
+        if (!page.send({ type: "discardFixedPlan", requestId, tabId: tab.id, taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision })) taskState.notSent(key, requestId);
+        rerender();
+      }, opener);
     }
     // Opens Settings at one position and puts the keyboard on its model control.
     function openPosition(tab, slot, opener) {
@@ -172,12 +193,13 @@
     // The task, its manifest and their tab must all be the one asked about; the server has already verified the archive's bytes.
     function acceptDetail(a, read, message) {
       const { task, manifest, executions } = message;
+      const originalRequest = typeof message.originalRequest === "string" && message.originalRequest.trim() ? message.originalRequest : null;
       const same = task && manifest && task.id === read.taskId && task.tabId === read.tabId && manifest.taskId === read.taskId && manifest.tabId === read.tabId;
       if (!same) { read.unreadable = true; return false; }
       const complete = task.stage === "complete" && manifest.planVersion === task.planVersion && manifest.recordRevision === task.recordRevision;
       if (!complete) { read.unreadable = true; return false; }
       if (!task.plan || typeof task.plan.scope !== "string" || !Array.isArray(executions) || typeof manifest.reason !== "string") failArchive(a, "detail", NOT_READABLE);
-      else Object.assign(a, { detail: { taskId: read.taskId, task, manifest, executions }, detailStatus: "ready", detailError: "", stale: false });
+      else Object.assign(a, { detail: { taskId: read.taskId, task, manifest, executions, originalRequest }, detailStatus: "ready", detailError: "", stale: false });
       changed(a);
       return true;
     }
@@ -201,6 +223,10 @@
       if (!a || !details?.dataset?.fctDisc) return;
       if (details.open) a.open.add(details.dataset.fctDisc); else a.open.delete(details.dataset.fctDisc);
     }, true);
+    page.$("fixedView")?.addEventListener("change", (event) => {
+      const tab = page.findTab(last?.tabId), input = event.target;
+      if (tab && input?.dataset?.fctShipping !== undefined && taskState.selectShipping(tab, input.value)) rerender();
+    });
 
     page.$("fixedView")?.addEventListener("click", (event) => {
       const button = event.target.closest?.("button"), tab = page.findTab(last?.tabId);
@@ -215,7 +241,10 @@
         }
       }
       else if (data.fctArch) onArchiveClick(tab, data);
+      else if (data.fctRecover) recovery?.act(tab, data.fctRecover, data.fctRun, button, rerender);
+      else if (data.fctContinue) { if (continuation?.press(tab, data.fctContinue)) rerender(); }
       else if (data.fctApprove) approve(tab, data.fctApprove);
+      else if (data.fctDiscard) discard(tab, button);
       else if (data.fctToggle) toggle(data.fctToggle, data.fctOpen !== undefined);
       else if (data.fctAsk !== undefined) page.askForChanges();
       else if (data.fctPosition) openPosition(tab, data.fctPosition, button);
@@ -225,13 +254,18 @@
     function onMessage(message) {
       if (message.type === "launchSafetyRecovery") { FC.launchSafetyRecovery = message; rerender(); return true; }
       if (onArchiveMessage(message)) return true;
+      if (recovery?.onMessage(message) || continuation?.onMessage(message) || passAudit?.onMessage(message)) { rerender(); return true; }
       if (message.type === "fixedTask") {
         const task = message.task && typeof message.task === "object" ? message.task : null;
-        if (taskState.acceptDetail({ requestId: message.requestId, tabId: message.tabId, taskId: task?.id ?? null, planVersion: task?.planVersion ?? null, task })) rerender();
+        if (taskState.acceptDetail({ requestId: message.requestId, tabId: message.tabId, taskId: task?.id ?? null, planVersion: task?.planVersion ?? null, task, shippingOffer: message.shippingOffer })) rerender();
         return true;
       }
       if (message.type === "fixedTaskResult") { if (taskState.settle(message)) rerender(); return true; }
-      if (message.type === "error" && typeof message.requestId === "string" && (taskState.settle(message) || taskState.detailFailed(message))) { rerender(); return true; }
+      if (message.type === "error" && typeof message.requestId === "string" && (taskState.settle(message) || taskState.detailFailed(message))) {
+        const tab = page.findTab(message.tabId);
+        if (tab && message.action === "approveFixedPlan" && /shipping offer changed/.test(message.message)) { taskState.staleDetail(tab.id); fetchDetail(tab); }
+        rerender(); return true;
+      }
       return false;
     }
     function status(tab) {
@@ -241,8 +275,10 @@
       const detail = taskState.detailFor(tab);
       if (!detail?.fresh) return { tone: "work", text: "Reading the current task", sub: "Approval status is not confirmed yet" };
       const task = detail.task;
+      if (!taskState.scopeApproved(task) && summary.planningPending) return { tone: "work", text: "A newer plan is being written", sub: "Approve the new plan when it is ready" };
       if (!taskState.scopeApproved(task)) return { tone: "wait", text: "Waiting on you: approve this plan", sub: "Read the Planner's decision below" };
-      if (task.stage === "inspected" && !taskState.roughApproved(task)) return { tone: "wait", text: "Waiting on you: look at the rough", sub: "Approve rough or ask for changes below" };
+      if (taskState.roughReady(task) && !taskState.roughApproved(task)) return { tone: "wait", text: "Waiting on you: look at the rough", sub: "Approve rough or ask for changes below" };
+      if (passAudit?.required(tab)) return { tone: "wait", text: "Waiting on you: review the passed findings", sub: "Keep them passed or choose fixes below" };
       return { tone: task.stage === "interrupted" ? "bad" : "idle", text: task.stage === "interrupted" ? "Task interrupted" : task.stage === "complete" ? "Task complete" : "Waiting for the leader's next step", sub: "See the current task below" };
     }
     return { render, onMessage, status };

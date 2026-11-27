@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { waitForServerStart } from "./server-start.ts";
 // Pack 13 (Work on this project only), the server side through a real server: addProject and addTab write an AGENTS.md into the tab's folder when projectOnly is
 // true, never overwrite or write through anything already at that path, report one outcome to the window that asked, and a failed write never undoes the project or tab.
@@ -7,7 +8,6 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, lstatSync, symlinkSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
@@ -23,37 +23,42 @@ const expected = (name: string) => [`This folder is the ${name} project.`, "Work
 type Server = { port: number; key: string; temp: string; folders: string; child: ChildProcess; log: () => string; stop: () => Promise<void> };
 async function boot(): Promise<Server> {
   const temp = mkdtempSync(join(tmpdir(), "cc-pack13-"));
-  const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), folders = join(temp, "folders");
-  for (const dir of [home, work, folders, join(data, "config"), join(data, "chats"), join(data, "scratch")]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([fixedProject("base", work, [fixedTab("base-dev", work)])])));
-  const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
-  const key = randomBytes(32).toString("hex");
-  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const env: Record<string, string | undefined> = {
-    ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
-    CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
-    CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1", CC_APP_KEY: key,
-  };
-  const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
-  attachCrashCatcher(child.pid, "pack13-server");
-  let log = "";
-  child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
-  // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
-  const port = await waitForServerStart(child, () => log);
-  return {
-    port, key, temp, folders, child, log: () => log,
-    stop: async () => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) {
-          const exited = new Promise((ok) => child.once("exit", ok));
-          child.once("error", () => {});
-          try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
-          await Promise.race([exited, sleep(8000)]);
-          if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
-        }
-      } finally { removeWithRetry(temp, 40, 500); }
-    },
-  };
+  try {
+    const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work"), folders = join(temp, "folders");
+    for (const dir of [home, work, folders, join(data, "config"), join(data, "chats"), join(data, "scratch")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([fixedProject("base", work, [fixedTab("base-dev", work)])])));
+    const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses: Object.fromEntries(["claude", "codex"].map((cli) => [JSON.stringify([cli, "--version"]), { code: 0, stdout: `${cli} 1.0.0`, stderr: "" }])) }));
+    const key = randomBytes(32).toString("hex");
+    const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    const env: Record<string, string | undefined> = {
+      ...process.env, HOME: home, USERPROFILE: home, PATH: [dirname(process.execPath), system32].join(";"),
+      CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1",
+      CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER: "1", CC_TEST_FAKE_LEADER_CLI: "1", CC_APP_KEY: key,
+    };
+    const child = spawn(process.execPath, ["server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: env as NodeJS.ProcessEnv });
+    attachCrashCatcher(child.pid, "pack13-server");
+    let log = "";
+    child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+    // CC_PORT=0: the OS picks the port at the server's own listen, so no other test can take it first.
+    const port = await waitForServerStart(child, () => log);
+    return {
+      port, key, temp, folders, child, log: () => log,
+      stop: async () => {
+        try {
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = new Promise((ok) => child.once("exit", ok));
+            child.once("error", () => {});
+            try { child.send("shutdown", () => {}); } catch { /* IPC already closed: fall through to kill */ }
+            await Promise.race([exited, sleep(8000)]);
+            if (child.exitCode === null && child.signalCode === null) { child.kill(); await Promise.race([exited, sleep(3000)]); }
+          }
+        } finally { removeWithRetry(temp, 40, 500); }
+      },
+    };
+  } catch (error) {
+    removeWithRetry(temp);
+    throw error;
+  }
 }
 
 async function client(server: Server) {
@@ -197,16 +202,16 @@ test("a folder the write fails in: the project and the tab still exist, and the 
   });
 });
 
-test("a project name with a newline and control characters is written on one line, cleaned", async () => {
+test("a project name with a newline and control characters is refused without publication", async () => {
   await withServer(async (server, c) => {
     const folder = folderIn(server, "dirty");
     const LS = String.fromCharCode(0x2028);
-    await addProject(c, folder, `Swim\r\neromo\u0001\u0007 Two\tgo${LS}x`, { projectOnly: true });
-    await c.wait(() => c.rules().length === 1, "the reply");
-    const text = readFileSync(join(folder, "AGENTS.md"), "utf8");
-    assert.equal(text, expected("Swim eromo Two go x"));
-    assert.equal(text.split("\r\n").length, 5, "four lines and the end: the name added no line");
-    assert.ok(!/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/.test(text) && !text.includes(LS), "no control characters");
+    const before = c.state().projects.length, requestId = `p13_request_${++counter}`;
+    c.send({ type: "addProject", requestId, id: `p13-${counter}`, name: `Swim\r\neromo\u0001\u0007 Two\tgo${LS}x`, folder, projectOnly: true, fixedCrewVersion: 1, crewChoices: {}, autoAssign: false });
+    const reply = await c.wait(() => c.messages.find((message: any) => message.type === "error" && message.requestId === requestId), "name refusal");
+    assert.match(reply.message, /control or invisible formatting/);
+    assert.equal(c.state().projects.length, before); assert.equal(c.rules().length, 0);
+    assert.equal(existsSync(join(folder, "AGENTS.md")), false);
   });
 });
 
@@ -214,22 +219,23 @@ test("a project name with a newline and control characters is written on one lin
 const SWEEP: Record<string, "writes rules" | "excluded"> = {
   "addProject|project folder": "writes rules", "addProject|tab folder": "writes rules", "addTab|tab folder": "writes rules",
   "changeFolder|tab folder": "excluded", "changeProjectFolder|project folder": "excluded",
+  "setDefaultProjectFolder|Default project folder": "excluded",
 };
 test("sweep: every validateFolderPath site in the server is listed, and 'writes rules' sites call writeProjectRules while 'excluded' ones do not", () => {
   const source = sourceText("server/index.ts");
   const sites: string[] = [];
   // Each message handler is the function `onXxx(ws, message)` in server/main/messages/ (named after its first message type), ending at its closing brace line.
-  const cases = [...source.matchAll(/^function on([A-Z][A-Za-z]*)\(ws: WebSocket, message: any\): void \{/gm)].map((m) => ({ name: m[1][0].toLowerCase() + m[1].slice(1), at: m.index!, end: source.indexOf("\n}\n", m.index!) }));
+  const cases = [...source.matchAll(/^(?:export )?function on([A-Z][A-Za-z]*)\(ws: WebSocket, message: (?:any|\{ tabId: string(?:; boundRevision\?: number)? \})(?:, options: \{ boundRevision\?: number \} = \{\})?\): void \{/gm)].map((m) => ({ name: m[1][0].toLowerCase() + m[1].slice(1), at: m.index!, end: source.indexOf("\n}\n", m.index!) }));
   assert.ok(cases.length >= 43, `control: the scan found only ${cases.length} message handlers`);
   const creators = [...source.matchAll(/^export function createProject\(/gm)];
   assert.equal(creators.length, 1, "control: exactly one shared project creator must be found");
   cases.push({ name: "addProject", at: creators[0].index!, end: source.indexOf("\n}\n", creators[0].index!) });
   assert.ok(cases.every((c) => c.end > c.at), "every scanned body must have a closing brace");
-  for (const call of source.matchAll(/validateFolderPath\((.*?), "((?:tab|project) folder)"\)/g)) {
+  for (const call of source.matchAll(/validateFolderPath\((.*?), "((?:tab|project|Default project) folder)"\)/g)) {
     const owner = cases.find((c) => c.at < call.index! && call.index! < c.end);
     sites.push(`${owner?.name ?? "(outside every message handler)"}|${call[2]}`);
   }
-  assert.equal(source.match(/validateFolderPath\(/g)!.length, sites.length + 1, "every call has a label of 'tab folder' or 'project folder' (+1 for the definition)");
+  assert.equal(source.match(/validateFolderPath\(/g)!.length, sites.length + 1, "every call has a decided tab, project or default project folder label (+1 for the definition)");
   assert.deepEqual([...sites].sort(), Object.keys(SWEEP).sort(), "a new or removed folder-assignment site needs a decision in SWEEP");
   for (const [key, decision] of Object.entries(SWEEP)) {
     const name = key.split("|")[0];
@@ -238,6 +244,7 @@ test("sweep: every validateFolderPath site in the server is listed, and 'writes 
     const body = owners.map((owner) => source.slice(owner.at, owner.end)).join("\n");
     assert.equal(/writeProjectRules\(/.test(body), decision === "writes rules", `${name} is ${decision}`);
     if (decision === "writes rules") assert.match(body, /message\.projectOnly === true/, `${name} only writes when projectOnly is true`);
+    else if (name === "setDefaultProjectFolder") assert.match(body, /settingsService\.setDefaultProjectFolder\(/, "the default-folder preference does not create a project or write rules");
     else assert.match(body, /Deliberately no "Work on this project only"/, `${name} says why it is excluded`);
   }
   // Seeds that set a folder without a dialog (the first-run example project) are also decided: no rules file.

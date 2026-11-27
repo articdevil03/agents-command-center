@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";

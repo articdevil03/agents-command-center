@@ -1,9 +1,10 @@
+import { api, setup } from "./pack29-first-run.setup.ts";
 import test from "node:test";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { api, setup } from "./pack29-first-run.setup.ts";
 import { fakeAcp } from "./pack29-fake-acp.setup.ts";
 import { scratchDir, setEnv } from "./temp-root.ts";
 import { MemoryCredentialStore } from "../server/settings/cli-key-store.ts";
@@ -14,6 +15,7 @@ import { launchFixedAction } from "../server/main/fixed-task-tools.ts";
 import { executionJournal } from "../server/fixed-crew/task-execution.ts";
 import { isRunning } from "../server/runner.ts";
 import { createTaskStore } from "../server/fixed-crew/task-store.ts";
+import { readEndReceipt } from "../server/leader-common/process-receipts.ts";
 
 // The REAL call sites (launch.ts keyLaunch, leader-session.ts loadKey, fixed-task-tools.ts prepareConnection)
 // with a fake credential store. The only fakes are the ACP peer (in memory) and a scratch stub program that records its environment.
@@ -26,6 +28,7 @@ const wait = async (done: () => boolean, label: string) => {
 
 async function fixture(saved: string) {
   const ctx = setup(), bin = scratchDir(), seenFile = join(bin, "env-seen.txt"), store = new MemoryCredentialStore();
+  disableFixtureCrewOnly(api.state.dataRoot, api.state.workspaces.projects.flatMap((project) => project.tabs.map((tab) => tab.id)));
   const service = new api.SettingsService({ dataRoot: scratchDir(), credentialStore: store, runCli: async () => { assert.fail("No vendor calls"); } });
   for (const cli of ["claude", "codex", "opencode"] as const) Object.assign(service.state.tools[cli], { installed: true, signedIn: cli === "codex" });
   Object.assign(service.state.catalogTools.opencode, { installed: true, version: "1.0.0", supportedVersion: true, signedIn: false });
@@ -38,7 +41,8 @@ async function fixture(saved: string) {
     writeFileSync(join(bin, `${profile.program}.cmd`), `@echo off\r\n>"${seenFile}" echo %GEMINI_API_KEY%\r\n`);
   }
   Object.assign(service.state.tools.gemini, { installed: true, version: "1.0.0", signedIn: null });
-  const restore = setEnv({ PATH: bin + ";" + process.env.PATH, CC_TEST_FAKE_CLI: "1" });
+  const restore = setEnv({ PATH: bin + ";" + process.env.PATH, CC_TEST_FAKE_CLI: "1",
+    CC_DATA_DIR: api.state.dataRoot, CC_TEST_FORCE_PACKAGED: "1" });
   const peer = fakeAcp(), seen: Array<Record<string, string | undefined>> = [];
   api.state.setAcpSpawn(((program: string, args: string[], options: any) => { seen.push(options.env); return peer.spawn(program, args, options); }) as any);
   api.state.setFolderActivity({ watchFolders() {}, noteSession() {}, beginOwn: () => ({}), endOwn() {} } as any);
@@ -84,6 +88,8 @@ test("launch.ts keyLaunch and fixed-task-tools.ts prepareConnection: a fixed wor
     await wait(() => !isRunning(result.runId), "the stub run did not end");
     // The run is reported over (journal and launch-safety writes) after it stops being "running": wait for that last write, or it lands after the folder is removed.
     await wait(() => !api.state.launchSafety.live.some((row) => row.runId === result.runId), "the run was never reported over");
+    assert.equal(readEndReceipt(join(api.state.dataRoot, "logs"), { runId: result.runId, tabId: fx.tab.id, taskId: null })?.processEnded,
+      true, "the run-end receipt stays in the fixture's OS temporary data root");
     assert.equal(readFileSync(fx.seenFile, "utf8").trim(), KEY, "the worker's spawn env carries the saved key");
   } finally { fx.close(); }
 });

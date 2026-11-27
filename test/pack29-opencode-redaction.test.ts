@@ -1,10 +1,10 @@
+import { fixture } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "./pack29-cli-install.setup.ts";
 import { importWithTempDataRoot, setEnv } from "./temp-root.ts";
 import { goCredentialSecrets } from "../server/settings/opencode/credentials.ts";
 import { until } from "./pack29-cli-login.setup.ts";
@@ -42,6 +42,7 @@ for (const failure of [false, true]) {
       if (route === "/global/health") return Response.json({ healthy: true });
       if (route === "/mcp") return Response.json({ "tab-crew": { status: "connected" } });
       if (route === "/session") return Response.json({ id: "ses_redact" });
+      if (route === "/session/ses_redact" && init.method === "PATCH") return Response.json({ id: "ses_redact" });
       if (route === "/event") {
         const body = new ReadableStream({ start(controller) { stream = controller; } });
         init.signal.addEventListener("abort", () => { if (!ended) { ended = true; stream.close(); } }, { once: true });
@@ -62,7 +63,7 @@ for (const failure of [false, true]) {
     try {
       leader = createOpencodeLeader({ model: "fake/model", effort: "low" } as any, fx.data,
         { onDelta: (s: string) => deltas.push(s), onError: (s: string) => errors.push(s), onDone() {} } as any,
-        { mode: "ask", bridge: { url: "http://127.0.0.1:1", token: "synthetic-bridge" }, ask: async () => false,
+        { crewOnly: () => false, mode: "ask", bridge: { url: "http://127.0.0.1:1", token: "synthetic-bridge" }, ask: async () => false,
           pickPort: async () => 12345, spawnFn: (() => {
             child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null });
             child.kill = () => { child.exitCode = 0; child.emit("exit", 0); child.emit("close", 0); return true; };

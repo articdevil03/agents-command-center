@@ -44,6 +44,7 @@ test("FCBM service saves once before memory, skips busy/leader, contains failure
 });
 
 test("FCBM real server busy state skips pending, unconfirmed, working, active leader and saving tab", async () => {
+  state.setDataRoot(dataDir);
   const work = config.defaultWorkspaces("scratch"), tab = work.projects[0].tabs[0], id = tab.id;
   state.setWorkspaces(work); state.setSelectedTabId(id);
   state.tabs.clear(); state.clients.clear(); state.runContexts.clear(); state.activeLeaderTurns.clear(); state.pendingApprovals.clear(); state.savingTabs.clear();

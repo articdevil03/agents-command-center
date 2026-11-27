@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, utimesSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, utimesSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withServer, tabOf, fakeLog, sleep } from "./pack12-server-helpers.ts";
 import { vaultHandoverPath } from "../server/vault.ts";
@@ -8,6 +8,12 @@ import { scratchDir } from "./temp-root.ts";
 import { delimiter } from "node:path";
 
 const message = "Saved in this project. The vault copy needs attention.";
+async function requestSave(c: any, tab: string) {
+  const before = c.messages.length;
+  c.send({ type: "save", tabId: tab });
+  const result = await c.wait(() => c.tabState(tab).pendingApprovals[0] ?? c.messages.slice(before).find((row: any) => row.type === "saved" || row.type === "error" && row.action === "save"), "Save result or owner approval");
+  if (result.approvalId) c.send({ type: "answerApproval", requestId: `save-${before}`, tabId: tab, approvalId: result.approvalId, allow: true });
+}
 for (const scenario of ["fresh", "missing", "stale", "plan", "none"] as const) test(`Save real server: ${scenario} vault, local success and retry history`, { timeout: 60000 }, async () => {
   await withServer({ FAKE_CLAUDE_VAULT_WRITE: scenario === "fresh" ? "1" : "0", FAKE_VAULT_CAPTURE: "1" }, async (server, c) => {
     const tab = tabOf("claude", 1), vault = join(server.temp, "vault");
@@ -16,6 +22,7 @@ for (const scenario of ["fresh", "missing", "stale", "plan", "none"] as const) t
     writeFileSync(join(vault, "User.md"), "do not replace");
     writeFileSync(join(vault, "User (conflict).md"), "do not merge");
     const note = vaultHandoverPath(vault, "P12", tab);
+    if (scenario === "missing") writeFileSync(join(vault, "Command Center"), "blocked parent");
     if (scenario !== "none") {
       c.send({ type: "setNotesVault", requestId: "connect-vault", path: vault });
       await c.wait(() => c.state().settings.vault.path === vault, "vault connected");
@@ -31,23 +38,24 @@ for (const scenario of ["fresh", "missing", "stale", "plan", "none"] as const) t
     }
     await c.start(tab, "work"); await c.finished(tab, 1, "first turn finished");
     const first = fakeLog(server).find((row) => row.cli === "claude" && row.userText)?.userText;
-    assert.ok(first.includes("Before replying, first read the existing handover at "));
+    assert.ok(first.includes("This tab has no saved handover to read"), "G3 fix round 2: no read instruction; a tab with nothing saved is told so");
     assert.equal(first.includes("Connected notes vault:"), scenario !== "none");
     if (scenario !== "none") for (const text of [vault.replaceAll("\\", "\\\\"), "Daily notes are append-only", "Never delete or overwrite", "Never write secrets"]) assert.ok(first.includes(text), text);
-    c.send({ type: "save", tabId: tab });
+    await requestSave(c, tab);
     await c.wait(() => c.messages.some((row) => row.type === "saved" && row.tabId === tab), "local saved event");
     await c.wait(() => !c.tabState(tab).derived.busy, "Save released tab");
     await sleep(80);
     const prompt = fakeLog(server).filter((row) => row.cli === "claude" && row.userText?.startsWith("Your role:")).map((row) => row.userText).find((text) => text.includes("Current message:\nSave a concise handover")) ?? fakeLog(server).find((row) => row.userText?.includes("Save a concise handover"))?.userText;
     assert.ok(prompt, "FOUND Save prompt");
     const actual = prompt.slice(prompt.lastIndexOf("Current message:\n") + "Current message:\n".length);
-    const original = `Save a concise handover of this tab's current work to ${join(server.work, ".command-center", tab, "RESUME.md")}. Include current decisions, open work, and exact files changed. Create the folder if it does not exist.`;
-    assert.ok(actual.startsWith(original), actual);
-    if (scenario === "none" || scenario === "plan") assert.equal(actual, original, "exact unchanged prompt");
-    else assert.ok(actual.includes(`Also write the same handover as a note at ${note}.`));
+    assert.ok(actual.startsWith("Save a concise handover of this tab's current work."), actual);
+    assert.match(actual, /CONTENT ONLY through submit_handover with requestId/);
+    assert.ok(actual.includes("Never write a handover file yourself."));
     const partial = scenario === "missing" || scenario === "stale";
     assert.equal(c.messages.some((row) => row.type === "chatNotice" && row.message === message), partial);
     const savedEvent = c.messages.find((row) => row.type === "saved" && row.tabId === tab);
+    assert.equal(savedEvent.receipt.local.path, join(server.work, ".command-center", tab, "RESUME.md"));
+    assert.equal(savedEvent.receipt.vault.status, partial ? "failed" : scenario === "none" || scenario === "plan" ? "skipped" : "saved");
     assert.ok(savedEvent.savedRevision > 0);
     assert.equal(c.tabState(tab).savedRevision, savedEvent.savedRevision);
     await c.wait(() => c.tabState(tab).vaultCopyNeedsAttention === partial, "server supplies vault warning flag");
@@ -55,12 +63,13 @@ for (const scenario of ["fresh", "missing", "stale", "plan", "none"] as const) t
     const history = () => readdirSync(join(server.data, "logs")).filter((name) => name.startsWith(`${tab}.leader-`) && name.endsWith(".brief.txt"));
     const entries = history(); assert.equal(entries.length, 1, "one local Save history entry");
     if (partial) {
-      c.send({ type: "save", tabId: tab });
+      await requestSave(c, tab);
       await c.wait(() => c.messages.filter((row) => row.type === "saved" && row.tabId === tab).length === 2, "retry saved locally");
       assert.deepEqual(history(), entries, "retry does not add duplicate local history");
       c.send({ type: "setPermissionMode", requestId: "warning-plan", tabId: tab, mode: "plan" });
       await c.wait(() => c.state().settings.permissionModes[tab] === "plan", "Plan saved");
-      c.send({ type: "save", tabId: tab });
+      const turns = c.done(tab); await c.start(tab, "New work before the local Plan Save"); await c.finished(tab, turns + 1, "Plan work finished");
+      await requestSave(c, tab);
       await c.wait(() => c.messages.filter((row) => row.type === "saved" && row.tabId === tab).length === 3, "Plan Save confirmed locally");
       await c.wait(() => !c.tabState(tab).derived.busy, "Plan Save ended");
       assert.equal(c.tabState(tab).vaultCopyNeedsAttention, true, "Plan Save cannot clear an unverified vault warning");
@@ -78,18 +87,19 @@ for (const scenario of ["fresh", "missing", "stale", "plan", "none"] as const) t
 test("a verified retry clears the persistent warning in server state", { timeout: 60000 }, async () => {
   await withServer({ CC_TEST_SAVE_WRITE_DELAY_MS: "350" }, async (server, c) => {
     const tab = tabOf("claude", 1), vault = join(server.temp, "vault"); mkdirSync(vault);
+    writeFileSync(join(vault, "Command Center"), "blocked vault parent");
     c.send({ type: "setNotesVault", requestId: "connect", path: vault });
     await c.wait(() => c.state().settings.vault.path === vault, "connected");
     await c.start(tab, "work"); await c.finished(tab, 1, "work done");
-    c.send({ type: "save", tabId: tab });
+    await requestSave(c, tab);
     await c.wait(() => c.tabState(tab).vaultCopyNeedsAttention === true, "failed copy flagged");
     await c.wait(() => !c.tabState(tab).derived.busy, "first Save ended");
     const note = vaultHandoverPath(vault, "P12", tab);
-    c.send({ type: "save", tabId: tab });
-    await c.wait(() => c.tabState(tab).derived.busy, "retry started");
-    await sleep(80); mkdirSync(dirname(note), { recursive: true }); writeFileSync(note, "verified copy");
+    unlinkSync(join(vault, "Command Center")); mkdirSync(dirname(note), { recursive: true });
+    await requestSave(c, tab);
     await c.wait(() => c.messages.filter((row) => row.type === "saved").length === 2, "retry saved");
     await c.wait(() => c.tabState(tab).vaultCopyNeedsAttention === false, "verified copy clears flag");
+    assert.match(readFileSync(note, "utf8"), /type: command-center-handover/);
   });
 });
 
@@ -162,13 +172,13 @@ for (const change of ["connect", "disconnect"]) test(`Save immediately after vau
     const path = change === "connect" ? vault : null;
     c.send({ type: "setNotesVault", requestId: "change-before-save", path });
     await c.wait(() => c.state().settings.vault.path === path, "vault changed");
-    c.send({ type: "save", tabId: tab });
+    await requestSave(c, tab);
     const result = await c.wait(() => c.messages.find((row) => row.type === "saved" || (row.type === "error" && row.action === "save")), "Save completed after session refresh");
     assert.equal(result.type, "error", JSON.stringify(result));
     assert.equal(result.message, "send a message first so the leader reads the saved handover; saving now would overwrite it");
     assert.equal(readFileSync(local, "utf8"), "good handover must survive");
     await c.start(tab, "read first"); await c.finished(tab, 2, "replacement read-first turn");
-    c.send({ type: "save", tabId: tab });
+    await requestSave(c, tab);
     await c.wait(() => c.messages.some((row) => row.type === "saved"), "Save after read succeeds");
     assert.equal(c.messages.some((row) => row.type === "chatNotice" && row.message === message), false);
   });

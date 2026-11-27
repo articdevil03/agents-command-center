@@ -26,6 +26,9 @@ export type CatalogToolFacts = InstalledTool & {
 export type InstructionFile = { path: string; scope: "global" | "project" };
 export type McpItem = { name: string; detail?: string };
 export type CliInventory = {
+  skillState?: import("./skill-inventory.ts").InventoryState;
+  mcpState?: import("./skill-inventory.ts").InventoryState;
+  pluginState?: import("./skill-inventory.ts").InventoryState;
   instructionFiles: InstructionFile[];
   skills: string[];
   mcpServers: McpItem[];

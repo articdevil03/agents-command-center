@@ -117,6 +117,7 @@
       const row = view.row(tab, slot);
       if (row.saving) return;
       const text = store.extraText(row.key, tab.fixedCrew.roleExtras?.[slot] ?? "");
+      if (!reset && new TextEncoder().encode(text).length > 8192) return; // over the server's byte limit: Save is off and says by how much (view.js)
       sendRow(row, reset ? "resetCrewRoleExtra" : "setCrewRoleExtra", reset ? { slot } : { slot, text }, row.key, "extra");
     }
     // The built-in instructions are fetched when a position's Instructions first open (and again after a failure).

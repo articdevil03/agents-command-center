@@ -99,7 +99,7 @@
       window.__ccDeliver({ type: "error", action: "chat", tabId: "alpha-dev", requestId: "another-send-id", message: "not this request" });
       const unrelatedErrorKeptPending = $("ci").value === "Send with an image" && $("ci").readOnly && $("sendBtn").disabled && attachmentNames().includes("sent-with-chat.png");
       check("chat error with another request id cannot settle this send", unrelatedErrorKeptPending, { unrelatedErrorKeptPending, draft: $("ci").value, readOnly: $("ci").readOnly, sendDisabled: $("sendBtn").disabled, attachments: attachmentNames() });
-      window.__ccDeliver({ type: "chatMessage", tabId: "alpha-dev", role: "user", text: "Send with an image", images: imageChat?.images ?? [], requestId: imageChat?.requestId, at: Date.now(), revision: 100 });
+      window.__ccDeliver({ type: "chatMessage", tabId: "alpha-dev", role: "user", text: "Send with an image", images: imageChat?.images ?? [], requestId: imageChat?.requestId, imageNames: imageChat?.imageNames ?? [], at: Date.now(), revision: 100 });
       const acceptedComposerCleared = $("ci").value === "" && !$("ci").readOnly && attachmentNames().length === 0 && Boolean(sendPreview && revokedUrls.includes(sendPreview));
       check("chatMessage with my request id accepts and consumes only that composer snapshot", acceptedComposerCleared, { acceptedComposerCleared, draft: $("ci").value, readOnly: $("ci").readOnly, attachments: attachmentNames(), previewReleased: revokedUrls.includes(sendPreview) });
       const activeCopy = structuredClone(window.__ccSeed);
@@ -120,7 +120,7 @@
     const userMessage = document.querySelector('#view [data-message-id="100"]');
     const thumbnail = userMessage?.querySelector(".files img.thumb");
     const imageFileChip = userMessage?.querySelector(".files .file");
-    const expectedImageName = String(imageChat?.images?.[0] ?? "").split(/[\\/]/).at(-1) ?? "";
+    const expectedImageName = "sent-with-chat.png";
     const imageChipShowsName = Boolean(imageFileChip && expectedImageName && imageFileChip.textContent.trim() === expectedImageName);
     const thumbnailHasNoNewWindowLink = Boolean(thumbnail && !thumbnail.closest("a"));
     const imageResponse = thumbnail ? await fetch(thumbnail.src).then((response) => ({ status: response.status, type: response.headers.get("content-type") })) : { status: 0, type: "missing" };

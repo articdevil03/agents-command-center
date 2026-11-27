@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { planRefusesTool } from "../leader-common/plan-tools.ts";
 import { isRunning } from "../runner.ts";
 import { broadcast, stateMessage } from "./broadcast.ts";
 import { settleLeaderTurnWaiters } from "./leader-turn.ts";
@@ -24,8 +25,11 @@ export function approvalWaitMessage(tabId: string, leaderOnly = false): string {
 export function hasPendingApproval(tabId: string, leaderOnly = false): boolean {
   return [...pendingApprovals.values()].some((item) => item.tabId === tabId && (!leaderOnly || item.origin.kind === "leader"));
 }
-export function denyLeaderApprovals(tabId: string, instance?: object): void {
-  for (const item of [...pendingApprovals.values()]) if (item.tabId === tabId && item.origin.kind === "leader" && (!instance || item.origin.instance === instance)) item.settle(false);
+export function denyLeaderApprovals(tabId: string, instance?: object, planOnly = false): void {
+  let refused = false;
+  for (const item of [...pendingApprovals.values()]) if (item.tabId === tabId && item.origin.kind === "leader" && (!instance || item.origin.instance === instance)
+    && (!planOnly || planRefusesTool(item.tool))) { item.settle(false); refused = true; }
+  if (planOnly && refused) broadcast({ type: "error", message: "Plan only refused pending edits or commands. Change the tab mode before allowing them." });
 }
 // A run that ended, or was stopped, has nobody left to answer for: what it was waiting on is refused.
 export function denyRunApprovals(runId: string): void {
@@ -60,6 +64,15 @@ function changeApprovalText(tool: string, input: Record<string, unknown>): strin
 }
 // The user answers on what this shows, so it is the whole text (line breaks kept), never a first line or a clipped tail.
 function approvalSummary(input: Record<string, unknown>, tool = ""): string {
+  if (tool === "work-rule-change") {
+    if (typeof input.command !== "string" || input.command.length > 100000) throw new Error("Invalid work rule approval preview");
+    return input.command;
+  }
+  // A memory change shows its whole Before and After (a handover can be 100000 bytes twice); the server built the text and sized it.
+  if (tool === "memory-change") {
+    if (typeof input.command !== "string" || input.command.length > 300000) throw new Error("Invalid memory approval preview");
+    return input.command;
+  }
   // A multi-file change lists every path first, one per line, then the change text.
   const pathList = Array.isArray(input.paths) && input.paths.length ? input.paths.map(String) : [];
   const extra = typeof input.grantRoot === "string" && input.grantRoot ? `

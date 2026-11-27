@@ -1,3 +1,4 @@
+import { fixture } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -51,7 +52,6 @@ test("actual Electron server child IPC uses the shared policy and shell.openExte
   assert.deepEqual(Object.keys(replies.at(-1)).sort(), ["id", "ok", "type"]);
 });
 import { SettingsService } from "../server/settings/service.ts";
-import { fixture } from "./pack29-cli-install.setup.ts";
 import { loginRoot, until, start } from "./pack29-cli-login.setup.ts";
 
 test("managed status probes are serial and continue at cadence while child runs", async () => {

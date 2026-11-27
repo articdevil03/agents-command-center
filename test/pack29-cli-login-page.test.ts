@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, J, withPage, skipped, click, deliver } from "./pack18-editor-harness.ts";
@@ -310,6 +311,7 @@ test("P29 U1 an installed catalog ACP tool may lead: Not tested yet (never Ready
     await click(ev, `#frunLeader input[value="${saved.kind}"]`);
     assert.deepEqual([await ev(`document.querySelector('#frunConsent').checked`), (await footer(ev)).nextDisabled], [false, true], "back on Kimi: the tick is cleared");
     await click(ev, "#frunConsent"); await click(ev, "#frunNext");
+    assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
     const mark = await sentCount(ev);
     await click(ev, "#frunStart");
     const [start] = await sentSince(ev, "completeFirstRun", mark);

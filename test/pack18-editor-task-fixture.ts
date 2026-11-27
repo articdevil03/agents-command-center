@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import { createTask } from "../server/fixed-crew/task-plan.ts";
 import { digest, fingerprint } from "../server/fixed-crew/task-revision.ts";
 
@@ -11,8 +12,8 @@ export function taskFixture(folder: string, tabId: string, stage: TaskStage, tex
   const plan = { id: "plan1", scope: text.scope ?? "Add the task panel above the chat", criteria: ["The decision shows risk, reviews and the final review", "Approvals carry the server's identity"],
     blocks: [{ id: "panel", scope: "Task panel", paths: ["src/panel.js"] }, { id: "styles", scope: "Panel styles", paths: ["src/panel.css"] }],
     risk: { level: "standard", reason: "Visible page change; approvals stay on the server.", paths: ["src/panel.js"], verification: ["Browser test of the panel"] },
-    visibleWork: true, large: false, integration: false, design: false, paths: ["src/panel.js", "src/panel.css"], consumers: ["src/app.js"], sharedInputs: [],
-    checks: ["unit"], shipping: ["commit"], reviewReason: "Contained change with no stored-data or shared behaviour changes." };
+    visibleWork: true, large: false, integration: true, design: false, paths: ["src/panel.js", "src/panel.css"], consumers: ["src/app.js"], sharedInputs: [],
+    checks: ["unit"], shipping: ["commit"], flagReasons: { visibleWork: "Whether the work is visible", large: "Contained scope", integration: "Declared reach", design: "Whether design is needed" }, reviewReason: "Contained change with no stored-data or shared behaviour changes." };
   const task: any = createTask("task-one", tabId, plan as any, structuredClone(TASK_SEATS) as any, fingerprint(folder, plan as any));
   const now = task.revision.digest, old = { files: { "src/panel.js": "a".repeat(64) }, digest: "" };
   old.digest = digest(old.files);

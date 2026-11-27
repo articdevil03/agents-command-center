@@ -63,7 +63,7 @@ test("managed detection, login, ACP leader and crew use the native descriptor wi
     const launch = { env: keyEnvFor("copilot", { key: token }), secrets: [token] };
     const cli = { id: "p34-copilot", name: "Synthetic Copilot", program: "copilot", args: ["--acp"] };
     leader = createAcpLeader({ model: "default", effort: "default" }, join(fx.root, "data"),
-      { onDelta() {}, onDone() {}, onUsage() {}, onError() {} }, { cli, keyLaunch: launch });
+      { onDelta() {}, onDone() {}, onUsage() {}, onError() {} }, { crewOnly: () => false, cli, keyLaunch: launch });
     const result = runner.runSeat({ runId: "p34-crew", seatKey: "p34.coder", slotId: "coder", name: "Synthetic", cli: "acp:p34-copilot",
       acp: cli, model: "default", effort: "default", folder: join(fx.root, "data"), canWrite: false, startedAt: Date.now() }, "synthetic brief",
       { onOutput() {}, onStatus() {} }, childProcess.spawn, { keyLaunch: launch });

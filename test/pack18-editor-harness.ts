@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 export { taskFixture, TASK_SEATS, type TaskStage } from "./pack18-editor-task-fixture.ts";
 import { waitForFirstRender } from "./page-first-render.ts";
 import { SERVER_START_MS } from "./server-start.ts";
@@ -9,15 +10,15 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { stopChromeTree, chromeStopBoundMs, CHROME_CLOSE_GRACE_MS } from "./chrome-stop.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import http from "node:http";
 import { WebSocket } from "ws";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
-import { newAppKey, keyedWsUrl } from "./temp-root.ts";
+import { scratchDir, newAppKey, keyedWsUrl } from "./temp-root.ts";
 import { attachCrashCatcher } from "./crash-catcher.ts";
 import { freshFixedCrew } from "../server/fixed-crew/preferences.ts";
+import { defaultWorkRules } from "../server/work-rules/defaults.ts";
 
 const HOST = "127.0.0.1";
 const APP_KEY = newAppKey();
@@ -30,7 +31,7 @@ export const editorTestMs = (withoutChromeStopMs: number) => withoutChromeStopMs
 
 function bootstrap(seed: any) {
   return `
-window.__ccErrors=[];window.__sent=[];
+window.__ccErrors=[];window.__sent=[];window.__folderAuto=true;window.__rulesAuto=true;
 window.cc={appKey:async()=>${JSON.stringify(APP_KEY)},pickFolder:async()=>null,openObsidian:async()=>({ok:true})};
 window.__ccSeed=${J(seed)};window.__ccHistory={};
 window.addEventListener("error",(e)=>window.__ccErrors.push(String(e.message||"browser error")));
@@ -45,7 +46,9 @@ class FakeWebSocket{
   history(tabId){this.deliver({type:"chatHistory",tabId,messages:window.__ccHistory[tabId]||[],revision:1,savedRevision:1})}
   send(raw){const message=JSON.parse(raw);window.__sent.push(message);
     if(message.type==="hello"){this.deliver({...structuredClone(window.__ccSeed),type:"state"});this.history(window.__ccSeed.selectedTabId)}
-    else if(message.type==="selectTab"){window.__ccSeed.selectedTabId=message.tabId;this.deliver({...structuredClone(window.__ccSeed),type:"state"});this.history(message.tabId)}}
+    else if(message.type==="selectTab"){window.__ccSeed.selectedTabId=message.tabId;this.deliver({...structuredClone(window.__ccSeed),type:"state"});this.history(message.tabId)}
+    else if(message.type==="validateFirstRunFolder"&&window.__folderAuto)setTimeout(()=>this.deliver({type:"firstRunFolderValidation",requestId:message.requestId,folder:message.folder,ok:true}),0);
+    else if(message.type==="getWorkRules"&&window.__rulesAuto)setTimeout(()=>this.deliver({type:"workRules",requestId:message.requestId,tabId:message.tabId,available:true,revision:1,global:${J(defaultWorkRules())},effective:${J(defaultWorkRules())},inherited:true}),0);}
   close(){this.readyState=3;this.emit("close",{})}
 }
 window.WebSocket=FakeWebSocket;
@@ -99,7 +102,7 @@ const __ccSend=WebSocket.prototype.send;WebSocket.prototype.send=function(raw){t
 export async function withPage(body: (page: Page) => Promise<void>, options: PageOptions = {}) {
   const fixture = options.fixture ?? "fixed";
   assert.ok(existsSync(CHROME), `Headless Chrome is required at ${CHROME}; set CC_SKIP_BROWSER=1 only when intentionally running without it`);
-  const temp = mkdtempSync(join(tmpdir(), "cc-p18editor-"));
+  const temp = scratchDir("cc-p18editor-");
   const dataDir = join(temp, "data"); mkdirSync(join(dataDir, "config"), { recursive: true });
   const folder = join(temp, "work"); mkdirSync(folder);
   // Each fixed tab gets its own freshFixedCrew(); the server projects its runtime identity (seat keys, process state) itself.
@@ -235,6 +238,8 @@ export const sentOf = (ev: Page["ev"], type: string): Promise<any[]> => ev(`wind
 export async function click(ev: Page["ev"], selector: string, focusFirst = false): Promise<void> {
   const found = await ev(`(()=>{const el=document.querySelector(${J(selector)});if(!el)return false;${focusFirst ? "el.focus();" : ""}el.click();return true})()`);
   assert.equal(found, true, `the control ${selector} was found`);
+  // Folder Next now awaits the server's validation before advancing.
+  if (selector === "#frunNext" || selector === "#frunBrowse") await ev("new Promise(resolve=>setTimeout(resolve,20))");
 }
 export const bodyTop = (ev: Page["ev"]): Promise<number> => ev(`document.querySelector("#setBody").scrollTop`);
 // The server's state for one tab, changed by `change` (page code on `tab`), delivered like a broadcast.

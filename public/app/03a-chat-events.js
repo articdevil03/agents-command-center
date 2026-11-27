@@ -1,5 +1,6 @@
 // Conversation history, streaming and clear/restore events. Shares the ordered page scope.
   "use strict";
+  const savedStoppedReplies = new Set();
   function onChatEvent(message) {
     if (message.type === "chatHistory") {
       transcriptRequests.delete(message.tabId);
@@ -30,6 +31,7 @@
         if (at < 0) list.push(message); else list.splice(at, 0, message);
       }
       transcripts.set(message.tabId, list);
+      if (fresh && message.role === "assistant" && String(message.text ?? "").endsWith("(Stopped before it finished.)")) savedStoppedReplies.add(message.tabId);
       chatInfo(message.tabId, message);
       // The reply so far was written down because a message was steered into it: the draft on screen is now that message, and the rest streams below the steer.
       if (fresh && (message.role === "assistant" || message.split)) streamingByTab.delete(message.tabId);

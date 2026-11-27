@@ -147,13 +147,13 @@ before(async () => {
 });
 
 // appKey: the X-App-Key header every call sends by default; a string overrides it, null sends none.
-export function request(options: http.RequestOptions & { body?: string | Buffer; deadlineMs?: number; appKey?: string | null }): Promise<{ status: number; body: string; contentType: string }> {
+export function request(options: http.RequestOptions & { body?: string | Buffer; deadlineMs?: number; appKey?: string | null }): Promise<{ status: number; body: string; bodyBytes: Buffer; contentType: string }> {
   const { body, deadlineMs = 5000, appKey = APP_KEY, ...requestOptions } = options;
   if (appKey !== null) requestOptions.headers = { "X-App-Key": appKey, ...requestOptions.headers };
   return new Promise((resolvePromise, reject) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (error?: Error, result?: { status: number; body: string; contentType: string }) => {
+    const finish = (error?: Error, result?: { status: number; body: string; bodyBytes: Buffer; contentType: string }) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
@@ -165,7 +165,7 @@ export function request(options: http.RequestOptions & { body?: string | Buffer;
       res.on("data", (c) => chunks.push(c));
       res.on("error", (error) => finish(error));
       res.on("aborted", () => finish(new Error("HTTP response aborted")));
-      res.on("end", () => finish(undefined, { status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), contentType: String(res.headers["content-type"] ?? "") }));
+      res.on("end", () => finish(undefined, { status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), bodyBytes: Buffer.concat(chunks), contentType: String(res.headers["content-type"] ?? "") }));
     });
     timer = setTimeout(() => req.destroy(new Error("HTTP request timed out after " + deadlineMs + "ms")), deadlineMs);
     req.on("error", (error) => finish(error));

@@ -1,3 +1,4 @@
+import { TEST_ARGUMENTS } from "../scripts/live-data-guard.mjs";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 // Pack 16, test health: (A) no teardown deletes a temp folder with a bare rmSync that Windows can fail once; (C) every test that starts a
 // Command Center server hooks the crash catcher, and the catcher really reports a crash on purpose.
@@ -203,7 +204,8 @@ test("pack 16 catcher: the test script's preload attaches the catcher to a test 
   const repo = fileURLToPath(new URL("..", import.meta.url));
   assert.ok(!/temp-root/.test(source("stall.test.ts")), "control: stall.test.ts must not import temp-root.ts");
   const script: string = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts.test;
-  const flags = script.match(/^node\s+(.*?)\s*--test\b/)?.[1]?.split(/\s+/).filter(Boolean) ?? [];
+  const flags = script === "node scripts/live-data-guard.mjs" ? TEST_ARGUMENTS.slice(0, -2)
+    : script.match(/^node\s+(.*?)\s*--test\b/)?.[1]?.split(/\s+/).filter(Boolean) ?? [];
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env; // inside a test run this would make the nested run skip its files
   const dir = mkdtempSync(join(tmpdir(), "cc-preload-"));
   const log = join(dir, "attach.log");

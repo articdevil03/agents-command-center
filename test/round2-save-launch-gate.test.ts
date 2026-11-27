@@ -1,7 +1,8 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { ChatStore } from "../server/chat-store.ts";
 import { tempWorkspaceFolders, loadFixed, fixedGateServer, startHelper, endRun, ASSIST, connect, lastState, tick, waitFor } from "./round2-helpers.ts";
@@ -34,11 +35,11 @@ async function saveWithGapAction(action: (ws: any) => Promise<void>) {
   let enterGap!: () => void, releaseGap!: () => void;
   const inGap = new Promise<void>((resolveGap) => { enterGap = resolveGap; });
   const gapOpen = new Promise<void>((resolveGap) => { releaseGap = resolveGap; });
-  const gatedStat = (async (file: any, ...rest: any[]) => {
-    if (String(file).endsWith("RESUME.md")) { enterGap(); await gapOpen; }
-    return (stat as any)(file, ...rest);
-  }) as typeof stat;
-  const server = await loadFixed({ skipHealth: true, writeHandover: true, workspaces: tempWorkspaceFolders("fixed"), stat: gatedStat }), ws = connect(server);
+  const gatedWrite = (async (file: any, ...rest: any[]) => {
+    if (String(file).endsWith(".brief.txt")) { enterGap(); await gapOpen; }
+    return (writeFile as any)(file, ...rest);
+  }) as typeof writeFile;
+  const server = await loadFixed({ skipHealth: true, writeHandover: true, workspaces: tempWorkspaceFolders("fixed"), writeFile: gatedWrite }), ws = connect(server);
   ws.message({ type: "chat", tabId: "alpha-dev", text: "work" });
   await tick();
   ws.message({ type: "save", tabId: "alpha-dev" });
@@ -98,12 +99,12 @@ test("a queued Save marks its tab busy before its serialized turn starts", async
   let enterGap!: () => void, releaseGap!: () => void, held = false;
   const inGap = new Promise<void>((resolveGap) => { enterGap = resolveGap; });
   const gapOpen = new Promise<void>((resolveGap) => { releaseGap = resolveGap; });
-  const gatedStat = (async (file: any, ...rest: any[]) => {
-    if (!held && String(file).endsWith("RESUME.md")) { held = true; enterGap(); await gapOpen; }
-    return (stat as any)(file, ...rest);
-  }) as typeof stat;
+  const gatedWrite = (async (file: any, ...rest: any[]) => {
+    if (!held && String(file).endsWith(".brief.txt")) { held = true; enterGap(); await gapOpen; }
+    return (writeFile as any)(file, ...rest);
+  }) as typeof writeFile;
   const workspaces = tempWorkspaceFolders("fixed");
-  const server = await loadFixed({ skipHealth: true, writeHandover: true, workspaces, stat: gatedStat });
+  const server = await loadFixed({ skipHealth: true, writeHandover: true, workspaces, writeFile: gatedWrite });
   const ws = connect(server);
   ws.message({ type: "chat", tabId: "alpha-dev", text: "alpha work" });
   await tick();
@@ -123,7 +124,8 @@ test("a queued Save marks its tab busy before its serialized turn starts", async
   await server.flush();
   await tick();
   await server.flush();
-  assert.deepEqual(ws.messages.filter((message: any) => message.type === "saved").map((message: any) => message.tabId), ["alpha-dev", "alpha-dev"]);
+  assert.deepEqual(ws.messages.filter((message: any) => message.type === "saved").map((message: any) => message.tabId), ["alpha-dev"]);
+  assert.ok(ws.messages.some((message: any) => message.type === "chatNotice" && message.message === "Save is already running."), "a duplicate Save is calm and never publishes twice");
   ws.message({ type: "changeFolder", tabId: "alpha-dev", folder: "C:/work/after-queue" });
   assert.equal(lastState(ws).projects.flatMap((project: any) => project.tabs).find((tab: any) => tab.id === "alpha-dev").folder, "C:/work/after-queue");
 });
@@ -235,7 +237,7 @@ test("leader tools launch only the crew belonging to their tab", async () => {
   await tick();
   const designDeps = server.leaderDeps.get("Design");
   const devDeps = server.leaderDeps.get("Development");
-  const fixedNames = ["finish_fixed_task", "list_task_archives", "get_task_archive", "get_fixed_task", "reconcile_task_execution", "begin_planning", "accept_planner_report", "request_task_action", "verify_task_evidence"];
+  const fixedNames = ["create_task_from_owner_scope", "propose_work_rule_change", "read_memory", "propose_memory_change", "submit_handover", "finish_fixed_task", "list_task_archives", "get_task_archive", "get_fixed_task", "reconcile_task_execution", "begin_planning", "accept_planner_report", "request_task_action", "verify_task_evidence"];
   assert.deepEqual([...designDeps.fixedSpecs().map((spec: any) => spec.name)], fixedNames, "each tab's leader offers exactly the fixed tools");
   assert.deepEqual([...devDeps.fixedSpecs().map((spec: any) => spec.name)], fixedNames);
   const { runId } = await server.launchFixedAction(server.currentActor("alpha-design"), null, ASSIST, "design work", "helper");

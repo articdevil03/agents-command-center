@@ -122,7 +122,7 @@ test("startLeader wires its tab crew MCP server and explicit allowed-tools list 
   const server = await loadFixed({ skipHealth: true }), ws = connect(server);
   ws.message({ type: "chat", tabId: "alpha-dev", text: "start leader" }); await tick();
   const tools = server.leaderToolOptions[0];
-  assert.ok(tools.mcpServers["tab-crew"]); assert.deepEqual([...tools.allowedTools], ["finish_fixed_task", "list_task_archives", "get_task_archive", "get_fixed_task", "reconcile_task_execution", "begin_planning", "accept_planner_report", "request_task_action", "verify_task_evidence"].map((name) => `mcp__tab-crew__${name}`), "exactly the nine fixed tools, none of the retired four");
+  assert.ok(tools.mcpServers["tab-crew"]); assert.deepEqual([...tools.allowedTools], ["create_task_from_owner_scope", "propose_work_rule_change", "read_memory", "propose_memory_change", "submit_handover", "finish_fixed_task", "list_task_archives", "get_task_archive", "get_fixed_task", "reconcile_task_execution", "begin_planning", "accept_planner_report", "request_task_action", "verify_task_evidence"].map((name) => `mcp__tab-crew__${name}`), "exactly the fourteen fixed tools, none of the retired four");
 });
 
 // The four updateSeat tests (live setModel, name/effort/pic save, dead leader, rejected live change) were retired in run 13b: a fixed crew has no updateSeat and never sends a live setModel; see test/round2-pack2-leader-save.test.ts "pack 2 C7" and test/fixed-crew-messages.test.ts "FCS active leader saves model and effort".

@@ -1,9 +1,9 @@
+import { scratchDir } from "./temp-root.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, unlinkSync, rmdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, symlinkSync, unlinkSync, rmdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { FORBIDDEN_PACKAGED_ENTRIES, MIN_PACKAGED_FILES, loadReviewedFiles, scanFiles } from "../scripts/export-public/scan.mjs";
 import { removeOwnedTree } from "../scripts/dist-installer.mjs";
@@ -12,7 +12,7 @@ import { removeOwnedTree } from "../scripts/dist-installer.mjs";
 const word = "quartzplatypus";
 const script = resolve("scripts/export-public.mjs");
 function fixture(count = MIN_PACKAGED_FILES) {
-  const temp = mkdtempSync(join(tmpdir(), "cc-p29-leak-"));
+  const temp = scratchDir("cc-p29-leak-");
   const app = join(temp, "app"), patterns = join(temp, "patterns");
   mkdirSync(app);
   writeFileSync(patterns, word + "\n");

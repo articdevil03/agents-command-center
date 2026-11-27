@@ -28,8 +28,12 @@ export const { dataDir, modules: api } = await importWithTempDataRoot(async () =
   messages: await import("../server/main/messages/index.ts"), broadcast: await import("../server/main/broadcast.ts"),
   first: await import("../server/first-run/state.ts"), recovery: await import("../server/fixed-crew/recovery.ts"),
   SettingsService: (await import("../server/settings.ts")).SettingsService,
+  createGateStore: (await import("../server/workflow-gates/store.ts")).createGateStore,
+  GATE_CATALOG: (await import("../server/workflow-gates/catalog.ts")).GATE_CATALOG,
   ChatStore: (await import("../server/chat-store.ts")).ChatStore, RequestsStore: (await import("../server/requests.ts")).RequestsStore,
 }));
+assert.equal(api.config.workspacesPath, join(dataDir, "config", "workspaces.json"), "first-run fixture must isolate config before any server import");
+assert.equal(api.first.firstRunPath, join(dataDir, "config", "first-run.json"), "first-run fixture must isolate its marker before any server import");
 hooks.deregister();
 export const markerBytes = JSON.stringify({ version: 1, status: "pending", createdAt: "2026-01-01T00:00:00.000Z" });
 export function put(root: string, path: string, bytes: string) {
@@ -66,6 +70,10 @@ export function setup() {
   Object.assign(state.settingsService.state.tools.opencode, { version: "1.0.0", supportedVersion: true });
   writeFileSync(config.workspacesPath, JSON.stringify(state.workspaces));
   writeFileSync(first.firstRunPath, markerBytes);
+  // Legacy completion cases deliberately exercise Codex/ACP with owner consent to Crew-only OFF.
+  api.createGateStore(dataDir).setGlobalDefault("crew-only", false, {
+    confirmed: true, consequence: api.GATE_CATALOG.find((gate) => gate.id === "crew-only")!.offConsequence,
+  });
   api.recovery.initializeWorkspaceRecovery(config.defaultWorkspaces);
   const replies: any[] = [];
   const socket = { readyState: 1, bufferedAmount: 0, send(raw: string) { replies.push(JSON.parse(raw)); } } as any;

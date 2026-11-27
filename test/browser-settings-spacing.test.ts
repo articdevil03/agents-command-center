@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { withPage, click, deliverState, editorTestMs } from "./pack18-editor-harness.ts";
@@ -8,8 +9,8 @@ test("Settings spacing: every real section, help element and row has breathing r
     await click(ev, "#setBtn");
     await ev(`new Promise(resolve=>setTimeout(resolve,300))`);
     const sections = await ev(`Array.from(document.querySelectorAll('#setNav [data-settings-section]'),e=>({id:e.dataset.settingsSection,label:e.textContent}))`);
-    assert.deepEqual(sections.map((s: any) => s.id), ["crew", "tools", "acp", "github", "vault", "folders", "skills", "appearance", "behaviour"], "FOUND every real Settings section");
-    const helpSections = new Set(["crew", "tools", "acp", "vault", "folders", "skills", "appearance"]);
+    assert.deepEqual(sections.map((s: any) => s.id), ["crew", "gates", "workrules", "memory", "tools", "acp", "github", "vault", "folders", "skills", "appearance", "behaviour"], "FOUND every real Settings section");
+    const helpSections = new Set(["crew", "workrules", "memory", "tools", "acp", "vault", "folders", "skills", "appearance"]);
     const rowSections = new Set(["tools", "acp", "github", "vault", "folders", "behaviour"]);
     let helps = 0, rows = 0;
     const measurements = [];
@@ -22,7 +23,8 @@ test("Settings spacing: every real section, help element and row has breathing r
           const r=e.getBoundingClientRect(),s=getComputedStyle(e);let p=e.previousElementSibling;
           while(p&&!visible(p))p=p.previousElementSibling;
           const above=p?p.getBoundingClientRect():e.parentElement.getBoundingClientRect();
-          return {id:e.className+'['+i+']',gap:r.top-above.bottom,marginLeft:parseFloat(s.marginLeft),marginRight:parseFloat(s.marginRight),lineHeight:parseFloat(s.lineHeight)/parseFloat(s.fontSize),inBlock:!!e.closest('.sblock'),inline:e.getAttribute('style')};
+          let nx=e.nextElementSibling;while(nx&&!visible(nx))nx=nx.nextElementSibling;
+          return {id:e.className+'['+i+']',gap:r.top-above.bottom,below:nx?nx.getBoundingClientRect().top-r.bottom:null,marginLeft:parseFloat(s.marginLeft),marginRight:parseFloat(s.marginRight),lineHeight:parseFloat(s.lineHeight)/parseFloat(s.fontSize),inBlock:!!e.closest('.sblock'),inline:e.getAttribute('style')};
         });
         const rows=Array.from(root.querySelectorAll('.crow')).filter(visible).map((e,i)=>{
           const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),rects=[];let n;
@@ -46,6 +48,8 @@ test("Settings spacing: every real section, help element and row has breathing r
         assert.ok(help.lineHeight >= 1.44 && help.lineHeight <= 1.46, label);
         assert.equal(help.marginLeft, help.inBlock ? 8 : 14, label); assert.equal(help.marginRight, help.inBlock ? 8 : 14, label);
         if (help.id.startsWith("settings-help fc-intro")) assert.ok(help.gap <= 16, label);
+        // Memory's introduction is followed by the Tab picker: it needs the same 12px of air below the line as above it.
+        if (section.section === "Memory" && help.id.startsWith("settings-help mm-intro")) { assert.notEqual(help.below, null, label); assert.ok(help.below >= 11.99, `gap below the help line: ${label}`); }
       }
       for (const row of section.rows) {
         assert.notEqual(row.gap, null, `FOUND text in ${section.section} ${row.id}`);

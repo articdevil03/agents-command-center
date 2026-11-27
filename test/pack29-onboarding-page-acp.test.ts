@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, J, withPage, skipped, click, press } from "./pack18-editor-harness.ts";
@@ -107,13 +108,14 @@ test("P29 W2 leader: an added tool needs the Full access tick, only then Start s
     await click(ev, "#frunConsent");
     assert.deepEqual([(await form(ev)).consent, (await footer(ev)).nextDisabled], [true, false], "the tick opens Next");
     await click(ev, "#frunNext");
+    assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
     assert.equal(await stepOf(ev), "ready");
     assert.deepEqual(await ev(`[document.querySelector('#frunReview .frun-lead b').textContent,document.querySelector('#frunReview .frun-full').textContent]`), ["Gemini CLI", "(Full access)"], "Ready: Leader Gemini CLI (Full access)");
     assert.deepEqual(await startState(ev), { disabled: false, label: "Start Command Center", status: "Opens My App with Gemini CLI as the leader, with Full access.", bad: false });
     let mark = await sentCount(ev);
     await click(ev, "#frunStart");
     const [acpStart] = await sentSince(ev, "completeFirstRun", mark);
-    assert.deepEqual(acpStart, { type: "completeFirstRun", name: "My App", folder: FOLDER, cli: GEMINI.kind, projectOnly: true, acpConsent: true, requestId: acpStart.requestId }, "the chosen tool and the consent");
+    assert.deepEqual(acpStart, { type: "completeFirstRun", name: "My App", folder: FOLDER, cli: GEMINI.kind, projectOnly: true, permissionMode: "ask", acpConsent: true, requestId: acpStart.requestId }, "the chosen tool and the consent");
     await answer(ev, acpStart, `Choose Full access to use Gemini CLI: it can edit files and run commands without asking.`);
     assert.equal((await startState(ev)).status, "Not started: Choose Full access to use Gemini CLI: it can edit files and run commands without asking.", "a server refusal shows in plain words");
 
@@ -129,10 +131,11 @@ test("P29 W2 leader: an added tool needs the Full access tick, only then Start s
     assert.deepEqual([await stepOf(ev), await sentSince(ev, "completeFirstRun", mark)], ["tools", []], "no step change and no Start without the tick");
     await click(ev, '#frunLeader input[value="claude"]');
     await click(ev, "#frunNext");
+    assert.equal(await stepOf(ev), "rules"); await click(ev, "#frunNext");
     mark = await sentCount(ev);
     await click(ev, "#frunStart");
     const [builtIn] = await sentSince(ev, "completeFirstRun", mark);
-    assert.deepEqual(builtIn, { type: "completeFirstRun", name: "My App", folder: FOLDER, cli: "claude", projectOnly: true, requestId: builtIn.requestId }, "a built-in leader sends no acpConsent");
+    assert.deepEqual(builtIn, { type: "completeFirstRun", name: "My App", folder: FOLDER, cli: "claude", projectOnly: true, permissionMode: "ask", requestId: builtIn.requestId }, "a built-in leader sends no acpConsent");
     await answer(ev, builtIn, "fixture refusal");
 
     // No Ready built-in and exactly one added tool: nothing is preselected; the person must choose it.

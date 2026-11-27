@@ -1,3 +1,4 @@
+import { scratchDir } from "./temp-root.ts";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { createLoginRunner } from "../server/settings/cli-login-runner.ts";
@@ -23,7 +24,7 @@ export const LOGIN_START = ["/c", "start", '""', '"%CC_LOGIN_PROGRAM%"'];
 export const PKGS: Record<CliId, string> = { claude: "@anthropic-ai/claude-code", codex: "@openai/codex", opencode: "opencode-ai", gemini: "@google/gemini-cli" };
 
 export function harness(initiallyInstalled: CliId[] = ["claude", "codex", "opencode"]) {
-  const root = mkdtempSync(join(tmpdir(), "cc-settings-test-"));
+  const root = scratchDir("cc-settings-test-");
   const home = join(root, "home"), dataRoot = join(root, "data"), project = join(root, "project"), vault = join(root, "vault");
   mkdirSync(home, { recursive: true }); mkdirSync(dataRoot, { recursive: true }); mkdirSync(project, { recursive: true }); mkdirSync(vault, { recursive: true });
   // The login window is started by the CLI's resolved path, so the CLIs must be found on an (absolute) PATH.

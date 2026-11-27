@@ -1,3 +1,4 @@
+import { fixture } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -7,7 +8,6 @@ import { SettingsService } from "../server/settings/service.ts";
 import { createLoginRunner } from "../server/settings/cli-login-runner.ts";
 import { GITHUB_LOGIN_ARGS, GITHUB_STATUS_ARGS } from "../server/settings/github-login.ts";
 import { listProcesses } from "../server/leader-common/process-tree.ts";
-import { fixture } from "./pack29-cli-install.setup.ts";
 import { until } from "./pack29-cli-login.setup.ts";
 import { importWithTempDataRoot } from "./temp-root.ts";
 

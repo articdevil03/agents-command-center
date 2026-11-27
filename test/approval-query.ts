@@ -1,10 +1,10 @@
 // Fake only at query(), so the real createLeader -> buildLeaderOptions call site runs.
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendFileSync } from "node:fs";
+import { fixtureOwnerText } from "./crew-only-fixture.ts";
 export function query({ prompt, options }: any) {
   if (process.env.FAKE_VAULT_CAPTURE === "1" && process.env.FAKE_LEADER_LOG) appendFileSync(process.env.FAKE_LEADER_LOG, JSON.stringify({ cli: "claude", options: { cwd: options.cwd, permissionMode: options.permissionMode, ...(options.additionalDirectories ? { additionalDirectories: options.additionalDirectories } : {}) } }) + "\n");
   const output: any[] = []; let wake: (() => void) | undefined; let stopped = false;
-  let mode = options.permissionMode;
+  let mode = options.permissionMode, saveCount = 0;
   const controller = new AbortController();
   // FAKE_CLAUDE_SPAWN=1: the SDK would start claude.exe through the leader's own spawn; this stand-in does the same with a Node process and reports its pid.
   if (process.env.FAKE_CLAUDE_SPAWN === "1") {
@@ -58,22 +58,29 @@ export function query({ prompt, options }: any) {
       await fold();
     }
   };
-  const fold = async () => { while (!noFold && !stopped && inbox.length) { const folded = inbox.shift(); replay(folded); const nested = stepsIn(textOf(folded)); if (nested) await play(nested.filter((step) => step.say !== undefined || step.wait)); else say(`[folded: ${textOf(folded).slice(0, 40)}]`); } };
+  const fold = async () => { while (!noFold && !stopped && inbox.length) { const folded = inbox.shift(); replay(folded); const nested = stepsIn(textOf(folded)); if (nested) await play(nested.filter((step) => step.say !== undefined || step.wait)); else say(`[folded: ${fixtureOwnerText(textOf(folded)).slice(0, 40)}]`); } };
   (async () => {
     while (!stopped) {
       if (!inbox.length) { await new Promise<void>((resolve) => { inboxWake = resolve; }); continue; }
       const message = inbox.shift();
       const text = textOf(message);
       turnOpen = true; noFold = false; replay(message);
-      // Save asks the leader to Write the handover; an allowed Write really writes it, a denied one does not.
+      // Save supplies content to the registered app operation, never model-owned file writes.
       // A fixed-crew leader's prompt is wrapped; the user's text follows the last "Current message:" line (a plain message has no marker).
       const mark = "Current message:\n", markAt = text.lastIndexOf(mark);
       const userText = markAt < 0 ? text : text.slice(markAt + mark.length);
-      const handover = userText.startsWith("Save a concise handover") ? userText.match(/ to (.+RESUME\.md)\./)?.[1] : undefined;
+      const saveRequest = userText.startsWith("Save a concise handover") ? userText.match(/with requestId ([a-f0-9-]+)\./)?.[1] : undefined;
+      if (saveRequest) {
+        const delay = saveCount++ === 0 ? process.env.CC_TEST_SAVE_FIRST_DELAY_MS ?? process.env.CC_TEST_SAVE_WRITE_DELAY_MS : process.env.CC_TEST_SAVE_WRITE_DELAY_MS;
+        await new Promise((resolve) => setTimeout(resolve, Number(delay ?? 0)));
+        try {
+          const tool = options.mcpServers["tab-crew"].instance._registeredTools.submit_handover;
+          const result = await tool.handler({ requestId: saveRequest, content: "handover" }, {});
+          process.send?.({ type: "hookResult", tool: "submit_handover", result });
+        } catch (error) { process.send?.({ type: "hookResult", tool: "submit_handover", result: { error: (error as Error).message } }); }
+      }
       // The requests are the part after "Current message:" (the chat handed back before it may hold anything); a plain message has none.
-      const requests = handover
-        ? [{ tool: "Write", input: { file_path: handover, content: "handover" }, handover }]
-        : stepsIn(text) ?? [];
+      const requests = saveRequest ? [] : stepsIn(text) ?? [];
       process.send?.({ type: "queryStarted", registered: Boolean(options.hooks?.PreToolUse?.length), timeout: options.hooks?.PreToolUse?.[0]?.timeout, sources: options.settingSources, extraArgs: options.extraArgs });
       // A { failTurn: true } request ends the turn with an error result, the CLI staying alive (the leader reports a failed turn, not a dead leader).
       const failTurn = requests.some((request: any) => request.failTurn);
@@ -84,12 +91,6 @@ export function query({ prompt, options }: any) {
         const result = request.canUseTool
           ? await options.canUseTool(request.tool, request.input, { signal: controller.signal })
           : await options.hooks?.PreToolUse?.[0]?.hooks[0]({ hook_event_name: "PreToolUse", tool_name: request.tool, tool_input: request.input, tool_use_id: "measured-id", permission_mode: request.permissionMode ?? mode }, "measured-id", { signal: controller.signal }) ?? {};
-        if (request.handover) await new Promise((resolve) => setTimeout(resolve, Number(process.env.CC_TEST_SAVE_WRITE_DELAY_MS ?? 0)));
-        if (request.handover && result?.hookSpecificOutput?.permissionDecision !== "deny") { mkdirSync(dirname(request.handover), { recursive: true }); writeFileSync(request.handover, "handover"); }
-        if (request.handover && result?.hookSpecificOutput?.permissionDecision !== "deny" && process.env.FAKE_CLAUDE_VAULT_WRITE === "1") {
-          const vaultCopy = userText.match(/Also write the same handover as a note at (.+)\. Create folders/)?.[1];
-          if (vaultCopy) { mkdirSync(dirname(vaultCopy), { recursive: true }); writeFileSync(vaultCopy, "---\ntype: command-center-handover\n---\nhandover"); }
-        }
         process.send?.({ type: "hookResult", tool: request.tool, result });
       }));
       await play(requests.filter(isStep));

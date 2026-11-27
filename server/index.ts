@@ -1,4 +1,6 @@
 import "./runtime-env.ts";
+import { DATA_FOLDERS } from "./data-layout.ts";
+import { reconcileStartupReceipts } from "./fixed-crew/task-process-recovery.ts";
 import { bindShutdown, shutdownRequested } from "./shutdown-latch.ts";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
@@ -32,7 +34,7 @@ import {
   HOST, PORT, blockedSeatKeys, claudeCliPath, cliRunner, clients, dataRoot, describeError, folderActivity, laggingClients, launchSafety,
   pendingApprovals, pendingHandoverReads, requestsStore, runContexts, scratchDir, selectedTabId, setAcpClis, setAcpSpawn,
   setAvatarDir, setBlockedSeatKeys, setBoundPort, setChatStore, setClaudeCliPath, setCliRunner, setClientPrefs, setDataRoot, setFolderActivity,
-  setLaunchSafety, setLeaderQuery, setLeaderSpawn, setPublicDir, setRequestsStore, setScratchDir, setSelectedTabId, setSettingsService,
+  setLeaderQuery, setLeaderSpawn, setPublicDir, setRequestsStore, setScratchDir, setSelectedTabId, setSettingsService,
   setUnconfirmedRunIds, setWorkspaces, settingsService, stallTrackers, tabs, workspaces,
 } from "./main/state.ts";
 import { runtimeFor, tabLocation, watchTabFolders } from "./main/tabs.ts";
@@ -42,6 +44,7 @@ import { fixedCrewService } from "./main/fixed-crew.ts";
 import { initializeFixedTasks } from "./main/fixed-tasks.ts";
 import { blockWorkspaceRecovery, unavailableWorkspace, workspaceRecovery } from "./fixed-crew/recovery.ts";
 import { fixedGitOperations } from "./main/fixed-task-actions.ts";
+import { clearPlannerReportTimers } from "./fixed-crew/task-presentation.ts";
 
 // Until the server is listening, an uncaught error means it never came up (a taken port, a broken start): ending beats staying as a process that serves nothing.
 let serverListening = false;
@@ -57,9 +60,9 @@ process.on("unhandledRejection", (reason) => {
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 setPublicDir(join(root, "public"));
 setDataRoot(resolveDataRoot(process.env, root));
-setScratchDir(join(dataRoot, "scratch"));
-setAvatarDir(join(dataRoot, "avatars"));
-setChatStore(new ChatStore(join(dataRoot, "chats")));
+setScratchDir(join(dataRoot, DATA_FOLDERS.scratch));
+setAvatarDir(join(dataRoot, DATA_FOLDERS.avatars));
+setChatStore(new ChatStore(join(dataRoot, DATA_FOLDERS.chats)));
 setFolderActivity(createFolderActivity({ env: process.env, dataRoot }));
 await mkdir(scratchDir, { recursive: true });
 // The app key is read once and removed from the environment, so no child process can inherit it.
@@ -94,9 +97,12 @@ adoptSavedValues(workspaces);
 // When the cap wins, the server starts and the work finishes in the background; its result is said when it ends.
 let installerOrphansCleared = false;
 try { const swept = await sweepOrphans();
+  reconcileStartupReceipts(dataRoot);
   reportStartupSweep(swept, SWEEP_CAP_MS, console.log, describeError);
   installerOrphansCleared = swept.finished && !swept.unchecked && swept.checked === swept.killed;
   if (!swept.finished) void swept.late.then((final) => {
+    reconcileStartupReceipts(dataRoot);
+    if (settingsService) broadcast(stateMessage());
     installerOrphansCleared = !final.unchecked && final.checked === final.killed;
   }, () => { installerOrphansCleared = false; });
 }
@@ -236,6 +242,7 @@ function shutdown(signal: string): Promise<void> {
   settingsService.cliKeys.close();
   settingsService.models.close();
   fixedGitOperations.close();
+  clearPlannerReportTimers();
   shutdownWork = drainShutdown(signal);
   return shutdownWork;
 }

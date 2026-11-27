@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -19,8 +20,8 @@ test("chat held by the server: the dialog names who was active, the draft stays,
     await busy(first.requestId, [{ tool: "Codex", agoSeconds: 40 }]);
     await waitFor(`(${dialog})!==null`, "the dialog");
     const shown = await ev(dialog);
-    assert.equal(shown.title, "Another agent is working in this folder");
-    assert.ok(shown.body.startsWith("A Codex session outside Command Center was active here 40 seconds ago."), shown.body);
+    assert.equal(shown.title, "Another agent is working in this folder or a related one");
+    assert.ok(shown.body.startsWith("A Codex session outside Command Center was active 40 seconds ago in this folder or a related one (the same folder, a parent or a subfolder)."), shown.body);
     assert.deepEqual([shown.ok, shown.cancel], ["Continue anyway", "Cancel"]);
     assert.equal(await ev(`document.querySelector("#ci").value`), "hello there", "the draft is kept");
     assert.equal((await chats()).length, 1, "nothing was sent behind the dialog");
@@ -42,8 +43,8 @@ test("chat held by the server: the dialog names who was active, the draft stays,
     await busy(third.requestId, [{ tool: "Claude Code", agoSeconds: 12 }, { tool: null, agoSeconds: 75 }]);
     await waitFor(`(${dialog})!==null`, "the dialog for two");
     const two = await ev(dialog);
-    assert.ok(two.body.includes("A Claude Code session outside Command Center was active here 12 seconds ago."), two.body);
-    assert.ok(two.body.includes("Something outside Command Center changed files here 1 minute ago."), two.body);
+    assert.ok(two.body.includes("A Claude Code session outside Command Center was active 12 seconds ago in this folder or a related one (the same folder, a parent or a subfolder)."), two.body);
+    assert.ok(two.body.includes("Something outside Command Center changed files in this folder 1 minute ago."), two.body);
     await shot("b-claude-code-and-file-changes.png");
     await ev(`document.querySelector("#confirmCancel").click();true`);
     await waitFor(`(${dialog})===null`, "the dialog closes");
@@ -110,7 +111,7 @@ test("Run held by the server: the dialog keeps the brief, Cancel leaves the Run 
     const busy = () => ev(`__ccDeliver({type:"folderBusy",action:"run",tabId:${J(tabA)},items:[{tool:"OpenCode",agoSeconds:5}]});true`);
     await busy();
     await waitFor(`(${dialog})!==null`, "the dialog");
-    assert.ok((await ev(dialog)).body.startsWith("An OpenCode session outside Command Center was active here 5 seconds ago."), "the right article");
+    assert.ok((await ev(dialog)).body.startsWith("An OpenCode session outside Command Center was active 5 seconds ago in this folder or a related one (the same folder, a parent or a subfolder)."), "the right article");
     await ev(`document.querySelector("#confirmCancel").click();true`);
     await waitFor(`(${dialog})===null`, "closed");
     assert.equal(await ev(`document.querySelector("#runStart").disabled`), false, "Start run is usable again");

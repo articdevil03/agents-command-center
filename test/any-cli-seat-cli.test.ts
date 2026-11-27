@@ -80,8 +80,8 @@ test("leader assignment cli: refused while a reply or an approval is open, then 
     const next = h.chat("hello after the switch");
     await h.wait(() => h.turnEnded(next).length === 1, "codex turn"); assert.equal(h.turnEnded(next)[0].type, "chatDone");
     assert.match(h.deltas(next), /codex says hi/);
-    // The new leader reads the saved handover first, like after a mode-change restart (its text follows the fixed-crew wrapper).
-    assert.match(h.cliEntries().find((e) => e.method === "turn/start").params.input[0].text, /Current message:\nBefore replying, first read the existing handover at .*RESUME\.md/);
+    // The new leader gets the recovery line like after a mode-change restart (its text follows the fixed-crew wrapper). G3 fix round 2: no read instruction; with nothing saved it is told so.
+    assert.match(h.cliEntries().find((e) => e.method === "turn/start").params.input[0].text, /Current message:\nThis tab has no saved handover to read\./);
   });
 });
 

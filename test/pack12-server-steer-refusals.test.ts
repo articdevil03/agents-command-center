@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { fixtureOwnerText } from "./crew-only-fixture.ts";
 import { CLIS, type Cli, tabOf, SPARE_TAB, sleep, slow, fakeLog, reached, PAD, HEAD, chatFile, withServer, unansweredNotices, outsideOpencodeSession } from "./pack12-server-helpers.ts";
 
 test("refusals: an approval card waiting and a Save running refuse the steer with a typed reply carrying the request id, and nothing reaches the CLI", { timeout: 90_000 }, async () => {
@@ -49,7 +50,7 @@ test("a steer on a leader that cannot tell its steers from queued messages (no e
     await c.start(codex, JSON.stringify([{ sleep: 500 }, { say: "ok " }]));
     c.steer(codex, text); // the turn id is not known yet: the steer waits for it
     await c.finished(codex, 1, "codex: ends");
-    const sent = fakeLog(server).find((entry) => entry.method === "turn/steer" && entry.params.input[0].text === text);
+    const sent = fakeLog(server).find((entry) => entry.method === "turn/steer" && fixtureOwnerText(entry.params.input[0].text) === text);
     assert.ok(sent, "turn/steer was sent");
     assert.equal(sent.params.expectedTurnId, "turn-1", "with the id from the turn/start reply");
     assert.match(c.answers(codex).at(-1)!.text, /\[steer: STEER-EARLY\]/);
@@ -123,18 +124,18 @@ test("polish 5: a reply that FAILS or is STOPPED with a steered message in it sa
     }
     for (const cli of CLIS) {
       const tab = tabOf(cli, 2), text = `STEER-STOPPED-${cli}`;
-      await c.start(tab, slow(cli, HEAD, "part two"));
+      await c.start(tab, slow(cli, HEAD, "part two", 3000));
       await c.wait(() => c.streamed(tab).includes(cli === "opencode" ? "part one" : HEAD), `${cli}: streaming`);
       const requestId = c.steer(tab, text);
       await c.wait(() => c.messages.find((m) => m.type === "chatMessage" && m.requestId === requestId), `${cli}: the steer is taken`);
       c.send({ type: "stopAll" });
-      await c.wait(() => c.failed(tab) >= 1, `${cli}: the stop ends the reply`);
+      await c.wait(() => c.failed(tab) >= 1, `${cli}: the stop ends the reply`, 30_000);
       await sleep(300);
       assert.equal(unansweredNotices(c, tab).length, 1, `${cli}: stopped reply, steer in the chat: the chat says it may be unanswered`);
     }
     // Clear empties the chat: nothing to explain, and no notice is written into the fresh chat.
     const tab = tabOf("codex", 3);
-    await c.start(tab, slow("codex", HEAD, "part two"));
+    await c.start(tab, slow("codex", HEAD, "part two", 3000));
     await c.wait(() => c.streamed(tab).includes(HEAD), "clear: streaming");
     const requestId = c.steer(tab, "STEER-CLEARED");
     await c.wait(() => c.messages.find((m) => m.type === "chatMessage" && m.requestId === requestId), "clear: the steer is taken");

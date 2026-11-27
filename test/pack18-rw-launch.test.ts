@@ -1,11 +1,17 @@
+import "./pack-b-isolation.ts";
+import { SCRATCH_FOLDERS, BROWSER_SCRATCH_INSTRUCTIONS, SCRATCH_LIFECYCLE } from "../server/fixed-crew/task-scratch.ts";
+import { SHIPPING_GUIDANCE } from "../server/fixed-crew/task-shipping.ts";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
 // Fixed crew launch integration: saved briefs and the real runner spawn boundary.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { fixedServer, plan } from "./fixed-crew-execution-helpers.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixedServer>>;
 const nativeProcess = process.env.CC_FCX_NATIVE_PROCESS === "1";
+const deliveryGuidance = SHIPPING_GUIDANCE;
 const guidance = {
   planner: "Inspect evidence, define acceptance criteria and risks, and prepare a bounded implementation brief.",
   coder: "Implement the approved brief and run the focused checks.",
@@ -21,18 +27,47 @@ async function observed(f: Fixture, runId: string) {
   assert.ok(captured, `missing runner spawn-boundary command for ${runId}`);
   assert.equal(captured.briefPath, worker.briefPath);
   assert.equal(captured.shell, true);
-  const brief = readFileSync(worker.briefPath, "utf8");
-  assert.equal(worker.brief, brief, "the worker read the actual saved .brief.txt artifact");
+  const brief = readFileSync(worker.artifactPath, "utf8");
+  assert.equal(worker.brief, brief, "the worker received the exact saved .brief.txt artifact");
+  if (captured.stdin !== undefined) {
+    assert.equal(captured.briefPath, undefined, "Claude has no brief path environment variable");
+    assert.equal(captured.stdin, brief, "the prompt bytes reached the production stdin call");
+    assert.equal(captured.stdinEnded, true, "the prompt was followed by EOF");
+  }
   return { worker, captured, brief };
+}
+function planningFacts(f: Fixture): string {
+  // Independent flat facts for this fixture's deliberately Git-free PATH.
+  const hashFields = (value: Record<string, unknown>) => createHash("sha256").update(JSON.stringify(
+    Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])))).digest("hex");
+  const path = realpathSync(f.server.work), info = statSync(path);
+  const project = hashFields({ path, dev: info.dev, ino: info.ino, born: info.birthtimeMs });
+  const facts = { tabId: "fixed", project, repository: null, branch: null, commit: false, push: false,
+    destination: null, defaults: [], unavailable: "Git was not found on PATH. Shipping is unavailable." };
+  return `Server Git facts: ${JSON.stringify({ ...facts, digest: hashFields(facts) })}`;
+}
+function scratchText(f: Fixture, runId: string, writable: boolean): string {
+  const native = join(f.server.work, '.command-center-scratch', 'fixed', runId);
+  const prefix = '.command-center-scratch/fixed/' + runId + '/evidence/';
+  return `Managed scratch for THIS run: "${native}"\n${writable ? "Source permissions still apply; you may write only authorized project source and assigned scratch files." : "This role is read-only. Do not create files, including scratch files or screenshots. Do not run a browser."} ${BROWSER_SCRATCH_INSTRUCTIONS} ${writable ? `Browser example: --headless=new --user-data-dir="${join(native, SCRATCH_FOLDERS.browser)}" --no-first-run --no-default-browser-check --crash-dumps-dir="${join(native, SCRATCH_FOLDERS.browser)}". Screenshots and other generated files outside approved project source go ONLY in this run folder. Evidence files: "${join(native, SCRATCH_FOLDERS.evidence)}". Browser profiles: "${join(native, SCRATCH_FOLDERS.browser)}". Report screenshots using relative evidence prefix ${prefix} (for example ${prefix}rough.png).` : `If a browser check is needed, request an authorized check worker. Its isolated profile must use --user-data-dir="${join(native, SCRATCH_FOLDERS.browser)}" and --crash-dumps-dir="${join(native, SCRATCH_FOLDERS.browser)}". Evidence files: "${join(native, SCRATCH_FOLDERS.evidence)}". Browser profiles: "${join(native, SCRATCH_FOLDERS.browser)}". These paths do not grant this role write permission.`} Scratch copies and temporary files: "${join(native, SCRATCH_FOLDERS.temp)}". The app launches in the project folder; it does not set cwd to scratch. Only TEMP, TMP and TMPDIR point at the scratch temp folder. Git ignore status: not applicable.  ${SCRATCH_LIFECYCLE}`;
 }
 function assertBrief(f: Fixture, runId: string, brief: string, role: keyof typeof guidance, extras: string, task: string) {
   const execution = f.journal().executions.find((entry: any) => entry.id === runId);
   assert.ok(execution, `execution found for ${runId}`);
   // Independent expected components, never the production prompt composers.
-  const report = `Return one JSON object between separate CC_REPORT_BEGIN and CC_REPORT_END lines. Do not repeat these delimiters elsewhere. Schema: version (1), runId (${JSON.stringify(runId)}), taskId (${JSON.stringify(execution.taskId)}), planVersion (${execution.planVersion}), evidence (relative paths), plan (a complete task Plan for planning, otherwise null), findings (id, executionId, text, real, minimal), resolved (finding ids), baseFinal (run id or null), unchanged (relative paths), decisions (findingId, outcome FIX or PASS, reason). Empty lists are []. Your report does not approve or launch anything.`;
-  const components = [core(role[0].toUpperCase() + role.slice(1), role === "coder"), guidance[role], extras, task, report].filter(Boolean);
+  let report = `Return one JSON object between separate CC_REPORT_BEGIN and CC_REPORT_END lines. Do not repeat these delimiters elsewhere. Schema: version (1), runId (${JSON.stringify(runId)}), taskId (${JSON.stringify(execution.taskId)}), planVersion (${execution.planVersion}), evidence (relative paths), plan (the required Plan below for planning, otherwise null), findings (id, executionId, text, real, minimal), resolved (finding ids), baseFinal (run id or null), unchanged (relative paths), decisions (findingId, outcome FIX or PASS, reason). Empty lists are []. evidence and unchanged must be nonempty strings of at most 512 characters, naming relative paths inside the project written with forward slashes: no empty, . or .. segments, no drive letters or colons, no backslashes, none of < > " | ? * or control characters U+0000-U+001F, no segment ending in a dot or space, no Windows reserved names (con, prn, aux, nul, com0-9, lpt0-9, case-insensitive, even with extensions). extra top-level keys are ignored. Your report does not approve or launch anything. The evidence list must not contain .command-center-scratch/ paths of any other run. To refer to an earlier screenshot, describe it in a finding or summary text and name its run id, but do not list its path in evidence. ${role !== 'coder' ? 'Read-only roles must not create files or screenshots. Cite existing evidence only.' : `Store generated evidence in the managed scratch evidence folder assigned in this run's prompt, and report its project-relative prefix. Browser profiles and scratch copies use the assigned ${SCRATCH_FOLDERS.browser}/ and ${SCRATCH_FOLDERS.temp}/ folders.`}`;
+  if (!["planning", "triage", "review", "final"].includes(execution.kind)) report += " Coverage is only for review and final runs. unchanged must be []; list changed or checked files in evidence only. findings and resolved must be []; baseFinal must be null.";
+  if (execution.kind !== "triage") report += " decisions must be []; only Planner triage may supply decisions.";
+  if (execution.kind !== "planning") report += " plan must be null.";
+  if (execution.kind === "planning") report += "\n" + deliveryGuidance;
+  if (execution.kind === "planning") report += readFileSync(new URL("./pack18-planning-report.txt", import.meta.url), "utf8").replaceAll("\r\n", "\n").replaceAll('"<RUN_ID>"', JSON.stringify(runId));
+  const snapshot = execution.kind === "planning" || !execution.taskId ? execution.rulesSnapshot : f.task()?.rulesSnapshot;
+  const applicable = snapshot?.rules.filter((rule: any) => rule.enabled && rule.positions.includes(role)) ?? [];
+  const rulesBlock = applicable.length ? "Work rules (editable guidance; execution facts and report contracts below remain required):\n"
+    + applicable.map((rule: any) => `${rule.title}: ${rule.text}`).join("\n") : "";
+  const components = [core(role[0].toUpperCase() + role.slice(1), role === "coder"), guidance[role] + (role === "planner" ? " " + deliveryGuidance : ""), rulesBlock, extras, task, ...(execution.kind === "planning" ? [planningFacts(f)] : []), scratchText(f, runId, role === "coder"), report].filter(Boolean);
   for (const component of components) assert.equal(count(brief, component), 1, `${role}: expected component exactly once: ${component}`);
-  assert.equal(brief, components.join("\n\n"), `${role}: core, guidance, literal extras, task, report in exact order`);
+  assert.equal(brief, components.join("\n\n"), `${role}: core, guidance, literal extras, task, server Git facts, report in exact order`);
 }
 async function completed(f: Fixture, runId: string) {
   assert.equal((await f.ended(runId)).status, "done", `launch ${runId} completed successfully`);
@@ -114,7 +149,7 @@ test("D8 fixed Researchers alone receive web flags at the production runner spaw
           assert.match(command, /--permission-mode plan --permission-prompts none --disallowedTools Bash,PowerShell,Edit,MultiEdit,Write,NotebookEdit/, "Claude remains read-only");
           if (slot === "researcher") assert.match(command, / --allowedTools WebSearch,WebFetch(?: |$)/, "Claude Researcher gets both web tools");
         } else {
-          assert.match(command, / --sandbox read-only /, "Codex remains read-only");
+          assert.match(command, / --sandbox read-only /, "fixed read-only Codex roles keep the enforced read-only sandbox");
           if (slot === "researcher") assert.match(command, /codex\.cmd" --search exec /, "Codex Researcher gets --search before exec");
         }
         if (slot === "reviewer1") assert.doesNotMatch(command, /WebSearch|WebFetch|--search/, `${cli} Reviewer control gets no web flags`);

@@ -1,3 +1,4 @@
+import { scratchDir } from "./temp-root.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -32,7 +33,7 @@ test("installer config leaves the portable command, identity and target unchange
 });
 
 function simulatedBuild({ buildExit = 0, proofExit = 0, scanHit = false, missingPatterns = false, fault = "" } = {}) {
-  const temp = mkdtempSync(join(tmpdir(), "cc-installer-test-"));
+  const temp = scratchDir("cc-installer-test-");
   const artifact = `Command Center Setup ${pkg.version}.exe`;
   mkdirSync(join(temp, "installers"));
   writeFileSync(join(temp, "installers", artifact), "previous");

@@ -1,3 +1,5 @@
+import type { CrewPolicyReader } from "./leader/crew-policy.ts";
+import { createPermissionHandler } from "./leader-opencode/permission-handler.ts";
 import { goCredentialSecrets } from "./settings/opencode/credentials.ts";
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
@@ -8,7 +10,7 @@ import {
   createActivityTracker, createParagraphs, deadline, killProcessTree, leaderChildEnv, leaderProcessState, spawnLeaderChild, toolActivity, trackLeaderChild, watchesLeaderChild, LEADER_START_TIMEOUT_MS,
   type LeaderCallbacks, type LeaderHandle, type LeaderSeat, type LeaderSpawn,
 } from "./leader-common.ts";
-import { OPENCODE_CREW_SERVER, OPENCODE_CONFIG_CONTENT, opencodePermissionVerdict, opencodeApprovalRequest, opencodeRules, splitOpencodeModel } from "./leader-opencode/rules.ts";
+import { OPENCODE_CREW_SERVER, OPENCODE_CONFIG_CONTENT, opencodeRules, splitOpencodeModel } from "./leader-opencode/rules.ts";
 import { createSecretStream } from "./leader-opencode/secret-stream.ts";
 import { type OpencodeFailureReason, readApiResponse, plainOpencodeFailure, OPENCODE_START_TIMEOUT_MESSAGE } from "./leader-opencode/errors.ts";
 import { trimOldest } from "./leader-opencode/maps.ts";
@@ -21,7 +23,7 @@ export type { OpencodeLeaderDeps } from "./leader-opencode/types.ts";
 
 type Json = Record<string, any>;
 
-export function createOpencodeLeader(seat: LeaderSeat, tabFolder: string, cb: LeaderCallbacks, deps: OpencodeLeaderDeps): LeaderHandle {
+export function createOpencodeLeader(seat: LeaderSeat, tabFolder: string, cb: LeaderCallbacks, deps: OpencodeLeaderDeps & { crewOnly?: CrewPolicyReader }): LeaderHandle {
   let model = seat.model;
   let mode: PermissionMode = deps.mode;
   let stopped = false;
@@ -111,20 +113,9 @@ export function createOpencodeLeader(seat: LeaderSeat, tabFolder: string, cb: Le
     catch { return false; }
   };
 
-  async function onPermission(p: Json, subagent = false): Promise<void> {
-    const id = String(p.id);
-    openPermissions.add(id);
-    const patterns = Array.isArray(p.patterns) ? p.patterns.map(String) : [];
-    // Bypass answers every request here too, even if OpenCode asks anyway; other modes preserve main-session asks and sub-agent rules.
-    const verdict = opencodePermissionVerdict(deps.savedAsks?.() ? "ask" : mode, subagent, String(p.permission), patterns, deps.vaultPath?.());
-    const { tool, input } = opencodeApprovalRequest(String(p.permission), patterns, (p.metadata && typeof p.metadata === "object" ? p.metadata : {}) as Record<string, unknown>);
-    const allow = verdict === "ask" ? await approve(tool, input) : verdict === "allow";
-    if (!openPermissions.has(id)) return;
-    // The id stays open until OpenCode acknowledged the reply: an unanswered permission would wait forever.
-    try { await api("POST", `/permission/${id}/reply`, { reply: allow ? "once" : "reject" }); }
-    catch (error) { if (openPermissions.has(id)) die("OpenCode could not finish this turn. Try again.", "permission-reply", error); return; }
-    openPermissions.delete(id);
-  }
+  // The one mode the server rules and the permission handler both follow: a saved "ask" wins over the live mode.
+  const effectiveMode = (live: PermissionMode = mode): PermissionMode => deps.savedAsks?.() ? "ask" : live;
+  const onPermission = createPermissionHandler(openPermissions, () => effectiveMode(), () => deps.vaultPath?.() ?? null, approve, api, (error) => die("OpenCode could not finish this turn. Try again.", "permission-reply", error), () => deps.crewOnly?.() ?? true);
 
   // One read of the providers at a time: idles that overlap share it (never two fetches of the key-holding payload).
   let windowsLoading: Promise<void> | null = null;
@@ -292,8 +283,7 @@ export function createOpencodeLeader(seat: LeaderSeat, tabFolder: string, cb: Le
     }
     const added = await api("POST", "/mcp", { name: OPENCODE_CREW_SERVER, config: { type: "remote", url: deps.bridge.url, headers: { Authorization: `Bearer ${deps.bridge.token}` }, oauth: false } });
     if (added?.[OPENCODE_CREW_SERVER]?.status !== "connected") throw new Error("OpenCode could not reach the crew tools");
-    const effective = deps.savedAsks?.() ? "ask" : mode;
-    const session = await api("POST", "/session", { title: "Command Center leader", permission: opencodeRules(effective, deps.vaultPath?.()) });
+    const session = await api("POST", "/session", { title: "Command Center leader", permission: opencodeRules(effectiveMode(), deps.vaultPath?.(), deps.crewOnly?.() ?? true) });
     if (!session?.id) throw new Error("OpenCode did not return a session");
     sessionId = String(session.id);
     cb.onSession?.(sessionId);
@@ -321,7 +311,10 @@ export function createOpencodeLeader(seat: LeaderSeat, tabFolder: string, cb: Le
   function startTurn(text: string, images: string[]): Promise<void> {
     turnModel = model;
     lastTokens = null;
-    return afterModePatch(() => prompt(text, images)).then(() => {}, (error: Error) => {
+    return afterModePatch(async () => {
+      await api("PATCH", `/session/${sessionId}`, { permission: opencodeRules(effectiveMode(), deps.vaultPath?.(), (deps.crewOnly?.() ?? true)) });
+      return prompt(text, images);
+    }).then(() => {}, (error: Error) => {
       if (!stopped && !dead && turnOpen) die("OpenCode could not finish this turn. Try again.", "prompt", error);
     });
   }
@@ -371,7 +364,7 @@ export function createOpencodeLeader(seat: LeaderSeat, tabFolder: string, cb: Le
     const previous = mode; mode = next;
     try {
       await ready;
-      const patch = api("PATCH", `/session/${sessionId}`, { permission: opencodeRules(next, deps.vaultPath?.()) });
+      const patch = api("PATCH", `/session/${sessionId}`, { permission: opencodeRules(effectiveMode(next), deps.vaultPath?.(), deps.crewOnly?.() ?? true) });
       const own: Promise<void> = patch.then(() => {}, () => {}).then(() => { if (modePatch === own) modePatch = null; });
       modePatch = own;
       await patch;
@@ -384,5 +377,5 @@ export function createOpencodeLeader(seat: LeaderSeat, tabFolder: string, cb: Le
     }
   }
 
-  return { send, steer, stop, isDead: () => stopped || dead, modeLocked: () => turnOpen, setModel, setPermissionMode, getPermissionMode: () => permissionModeForSdk(mode), process: () => leaderProcessState(child, killFailed) };
+  return { send, steer, stop, isDead: () => stopped || dead, modeLocked: () => turnOpen, planWhileApprovalPending: true, setModel, setPermissionMode, getPermissionMode: () => permissionModeForSdk(mode), process: () => leaderProcessState(child, killFailed) };
 }

@@ -13,7 +13,8 @@ test("real server, no vault: Save right after the fixed leader's setting changed
     assert.equal(c.messages.some((row) => row.type === "error" && row.requestId === "extra"), false, "the setting change was accepted");
     c.send({ type: "save", tabId: tab });
     await c.wait(() => c.messages.some((row) => row.type === "error" && row.action === "save" && row.tabId === tab), "Save refused");
-    assert.match(c.messages.find((row) => row.type === "error" && row.action === "save" && row.tabId === tab).message, /leader could not save the handover/);
+    assert.equal(c.messages.find((row) => row.type === "error" && row.action === "save" && row.tabId === tab).message, c.tabState(tab).save.reason);
+    assert.equal(c.tabState(tab).save.state, "read-first");
     await sleep(200);
     assert.equal(c.messages.some((row) => row.type === "saved" && row.tabId === tab), false, "the tab is not marked saved");
   });

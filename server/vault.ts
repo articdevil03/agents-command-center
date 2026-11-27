@@ -26,25 +26,25 @@ export function vaultNotice(path: string | null): string {
   return `\n\nConnected notes vault: ${JSON.stringify(path)}. Read the vault's own guide note first if it has one (for example VAULT-INDEX.md or README.md) and follow its rules for where notes go. Daily notes are append-only. Never delete or overwrite a note you did not create. Never write secrets, passwords or keys into notes.`;
 }
 
-export function vaultSlug(name: string): string {
+export function vaultSlug(name: string, legacy = false): string {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const reserved = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(slug);
   const hash = createHash("sha256").update(name).digest("hex").slice(0, 10);
-  const lostInformation = name.trim().toLowerCase().replace(/\s+/g, "-") !== slug;
+  const lostInformation = (legacy ? name.trim().toLowerCase().replace(/\s+/g, "-") : name.replace(/ /g, "-")) !== slug;
   const base = !slug ? "note" : reserved ? `note-${slug}` : slug;
   const safe = !slug || lostInformation || base.length > 64 ? `${base.slice(0, 53).replace(/-+$/, "")}-${hash}` : base;
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(safe)) throw new Error("Invalid vault note name");
   return safe;
 }
 
-export function vaultHandoverPath(root: string, project: string, tab: string): string {
-  return join(root, "Command Center", vaultSlug(project), `${vaultSlug(tab)} RESUME.md`);
+export function vaultHandoverPath(root: string, project: string, tab: string, legacy = false): string {
+  return join(root, "Command Center", vaultSlug(project, legacy), `${vaultSlug(tab, legacy)} RESUME.md`);
 }
 
-export function vaultSaveInstruction(path: string | null, mode: PermissionMode, project: string, tab: string, saved: string): string {
-  if (!path || mode === "plan") return "";
-  const frontmatter = `---\ntype: command-center-handover\nproject: ${JSON.stringify(project)}\ntab: ${JSON.stringify(tab)}\nsaved: ${JSON.stringify(saved)}\n---`;
-  return `\n\nAlso write the same handover as a note at ${path}. Create folders as needed. Overwrite only this app-owned handover file. Begin it with this YAML frontmatter:\n${frontmatter}\nRead the vault's guide first. Only if it describes a daily-notes folder convention, append one line linking this handover to today's daily note. Never rewrite that daily note. Never write secrets, passwords or keys into notes.`;
+export function vaultHandoverText(content: string | null, mode: PermissionMode, project: string, tab: string, saved: string, owner?: { projectId: string; tabId: string }): string | null {
+  if (content === null || mode === "plan") return null;
+  const frontmatter = `---\ntype: command-center-handover\nproject: ${JSON.stringify(project)}\ntab: ${JSON.stringify(tab)}\n${owner ? `projectId: ${JSON.stringify(owner.projectId)}\ntabId: ${JSON.stringify(owner.tabId)}\n` : ""}saved: ${JSON.stringify(saved)}\n---`;
+  return `${frontmatter}\n\n${content}`;
 }
 
 // Check every component, including the leaf: a junction inside the vault is not

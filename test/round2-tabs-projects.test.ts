@@ -1,7 +1,8 @@
-import { scratchDir } from "./temp-root.ts";
-import test from "node:test";
+import { allocateScratch, scratchDir } from "./temp-root.ts";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import * as path from "node:path";
 import * as usage from "../server/usage.ts";
 import { moduleDataDir, config } from "./round2-setup.ts";
@@ -9,7 +10,14 @@ import { fixtureWorkspaces, loadFixed as loadFixedFixture, startHelper, endRun, 
 import { loadLeaderHarness } from "./round2-leader-harness.ts";
 
 // Keep this file's real Settings writes outside the repository.
-const loadFixed = (options: Parameters<typeof loadFixedFixture>[0] = {}) => loadFixedFixture({ testRoot: scratchDir(), ...options });
+// The scratch root is made first and its removal is registered AFTER loadServer registers its stop-and-drain hook (hooks run in registration order):
+// stop, drain, then remove. Removing first let the drain write chats/ into an already removed root.
+async function loadFixed(options: Parameters<typeof loadFixedFixture>[0] = {}) {
+  const own = options.testRoot === undefined;
+  const testRoot = options.testRoot ?? allocateScratch();
+  try { return await loadFixedFixture({ ...options, testRoot }); }
+  finally { if (own) after(() => removeWithRetry(testRoot)); }
+}
 
 test("this file's config module keeps its files in a temp data folder, never in the repo's config/", () => {
   assert.equal(path.dirname(path.dirname(config.workspacesPath)).toLowerCase(), moduleDataDir.toLowerCase());
@@ -29,7 +37,7 @@ test("hello sends projects -> tabs -> crew and does not create a leader; chat la
   const answered = () => ws.messages.some((message: any) => message.type === "chatMessage" && message.tabId === "alpha-design" && message.role === "assistant");
   await waitFor(() => server.leaders.size === 1 && answered(), "the chat's leader and its assistant message", 30_000);
   assert.equal(server.leaders.size, 1);
-  assert.deepEqual(server.leaderCreates[0], { settings: { model: "claude-sonnet-5-5[1m]", effort: "medium" }, folder: "C:/work/alpha/design", cliPath: null });
+  assert.deepEqual(server.leaderCreates[0], { settings: { model: "claude-sonnet-5-5[1m]", effort: "medium" }, folder: server.fixtureFolders["alpha-design"], cliPath: null });
   assert.ok(answered());
   assert.equal(lastState(ws).projects[0].tabs[1].chatRevision, 2);
 });
@@ -217,8 +225,9 @@ test("busy leader turns block folder changes and project removal", async () => {
 
 test("changeProjectFolder persists only the project default and supplies it to new tabs", async () => {
   const workspaces = fixtureWorkspaces("fixed");
-  const originalFolders = workspaces.projects.find((project: any) => project.id === "alpha").tabs.map((tab: any) => tab.folder);
+
   const server = await loadFixed({ skipHealth: true, workspaces }), ws = connect(server);
+  const originalFolders = workspaces.projects.find((project: any) => project.id === "alpha").tabs.map((tab: any) => server.fixtureFolders[tab.id]);
   ws.message({ type: "changeProjectFolder", projectId: "alpha", folder: "C:/work/alpha-default" });
   const updated = lastState(ws).projects.find((project: any) => project.id === "alpha");
   assert.equal(updated.folder, "C:/work/alpha-default");
@@ -234,7 +243,7 @@ test("changeProjectFolder persists only the project default and supplies it to n
 
 test("Settings default folder is saved with an id and supplies new projects", async () => {
   const server = await loadFixed({ skipHealth: true }), ws = connect(server);
-  const projectFolder = path.join(server.testRoot, "project"); mkdirSync(projectFolder);
+  const projectFolder = scratchDir();
   ws.message({ type: "setDefaultProjectFolder", requestId: "global_folder_save", folder: projectFolder });
   await waitFor(() => ws.messages.some((message: any) => message.type === "actionResult" && message.requestId === "global_folder_save"), "default folder result");
   assert.equal(server.stateMessage().settings.folders.defaultProjectFolder, projectFolder);
@@ -309,8 +318,9 @@ test("CLI, GitHub, MCP, and plugin action refusals echo their safe request ids a
 
 test("a disconnected socket cannot turn a completed Settings write into a failed action", async () => {
   const server = await loadFixed({ skipHealth: true }), ws = connect(server);
+  const projectFolder = scratchDir();
   ws.send = () => { throw new Error("socket closed during send"); };
-  ws.message({ type: "setDefaultProjectFolder", requestId: "folder_disconnect", folder: server.testRoot });
+  ws.message({ type: "setDefaultProjectFolder", requestId: "folder_disconnect", folder: projectFolder });
   await waitFor(() => server.stateMessage().requestActions.folder_disconnect?.status === "done", "completed folder write");
-  assert.equal(server.stateMessage().settings.folders.defaultProjectFolder, server.testRoot);
+  assert.equal(server.stateMessage().settings.folders.defaultProjectFolder, projectFolder);
 });

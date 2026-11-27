@@ -17,7 +17,8 @@
     showChat();
     const screenshotUploadId = "packc_screenshot";
     // This direct upload gives the key the way the app does: window.cc.appKey() (the same value the server was started with).
-    const screenshotResponse = await nativeFetch("/api/paste-image", { method: "POST", headers: { "Content-Type": "image/png", "X-Request-Id": screenshotUploadId, "X-App-Key": await window.cc.appKey() }, body: "screenshot bytes" });
+    const screenshotBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pHUAAAAASUVORK5CYII="), (char) => char.charCodeAt(0));
+    const screenshotResponse = await nativeFetch("/api/paste-image", { method: "POST", headers: { "Content-Type": "image/png", "X-Request-Id": screenshotUploadId, "X-App-Key": await window.cc.appKey() }, body: screenshotBytes });
     const screenshotUpload = await screenshotResponse.json();
     const screenshotState = structuredClone(window.__latestState);
     screenshotState.selectedTabId = "alpha-dev";

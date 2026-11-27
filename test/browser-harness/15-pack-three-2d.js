@@ -26,9 +26,13 @@
       let revision = 0;
       const emptyChat = () => window.__ccDeliver({ type: "chatCleared", tabId, messages: [], revision: ++revision, savedRevision: 0 });
       // While a reply runs the welcome (and its chips) is not drawn at all; while a Save is waiting for its answer the chips are drawn and cannot be pressed.
+      // Discovery is disabled in this fake server. This case needs an explicitly ready leader.
+      seedTab().fixedCrew.readiness.leader = { status: "ready", ready: true, reason: null };
+      const previousSave = seedTab().save;
+      seedTab().save = { eligible: true, state: "ready", reason: null }; deliverSeed();
       window.__ccSaveDeferred = true; $("saveBtn").click(); emptyChat();
       const lockedWhileSaving = chips().length === 3 && chips().every((chip) => chip.disabled);
-      window.__ccDeliver({ type: "saved", tabId, revision, savedRevision: revision }); window.__ccSaveDeferred = false; emptyChat();
+      window.__ccDeliver({ type: "saved", tabId, revision, savedRevision: revision }); window.__ccSaveDeferred = false; seedTab().save = previousSave; deliverSeed(); emptyChat();
       const labels = chips().map((chip) => chip.textContent);
       const idle = chips().every((chip) => !chip.disabled);
       const from = window.__sent.length, receivedFrom = window.__received.length; // the two lists grow differently: each keeps its own start
@@ -59,7 +63,7 @@
     // The screenshot viewer's Prev, Next and Fit.
     await part("screenshot viewer", async () => {
       const shots = ["C:/shots/one.png", "C:/shots/two.png", "C:/shots/three.png"];
-      window.__ccDeliver({ type: "chatHistory", tabId, messages: [{ id: "p3-shots", role: "user", text: "three pictures", images: shots, at: Date.now(), revision: 1 }], revision: 1, savedRevision: 1 });
+      window.__ccDeliver({ type: "chatHistory", tabId, messages: [{ id: "p3-shots", role: "user", text: "three pictures", images: shots, imageNames: ["one.png", "two.png", "three.png"], at: Date.now(), revision: 1 }], revision: 1, savedRevision: 1 });
       requireElement("#view [data-open-shot]").click();
       requireElement('#viewer[aria-hidden="false"]');
       const bar = () => ({ title: text("#viewerFiles .bar2 b"), count: text("#viewerFiles .bar2 span:not(.spacer)"), prev: requireElement('#viewerFiles [data-shot-step="-1"]').disabled, next: requireElement('#viewerFiles [data-shot-step="1"]').disabled, fit: requireElement("#viewerFiles [data-shot-fit]").textContent.trim(), pressed: requireElement("#viewerFiles [data-shot-fit]").getAttribute("aria-pressed"), actual: Boolean(document.querySelector("#viewerFiles figure.actual")) });

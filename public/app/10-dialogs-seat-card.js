@@ -62,9 +62,31 @@
   }
 
   // ---------- creating tabs and projects ----------
+  // Names follow the server's rules (server/main/tab-names.ts): not empty, no control or invisible characters, not the same as a sibling's (any case).
+  const nameKey = (name) => String(name ?? "").trim().toLowerCase();
+  function nameProblem(value, siblings, label, exceptId = null) {
+    const name = String(value ?? "").trim();
+    if (!name) return `Give the ${label} a name.`;
+    if (/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(String(value).replace(/[\u200c\u200d\ufe0f]/gu, ""))) return "The name cannot hold control or invisible characters.";
+    if (siblings.some((item) => item.id !== exceptId && nameKey(item.name) === nameKey(name))) return `A ${label} with this name already exists. Choose a different name.`;
+    return "";
+  }
+  function nextFreeName(base, siblings) {
+    const taken = new Set(siblings.map((item) => nameKey(item.name)));
+    let name = base;
+    for (let n = 2; taken.has(nameKey(name)); n++) name = `${base} ${n}`;
+    return name;
+  }
+  function showFieldError(id, text) { const el = $(id); if (el) { el.textContent = text; el.hidden = !text; } }
+  // An older saved name that matches a sibling's (the server's duplicateName hint) gets its folder beside it, so the two can be told apart.
+  function dupHint(item, label) {
+    if (!item?.duplicateName) return "";
+    const where = folderName(item.folder) || "another folder";
+    return `<small class="dup-hint" title="${esc(`Same name as another ${label}. This one works in ${item.folder ?? where}`)}">${esc(where)}</small>`;
+  }
   function openAddTab(opener) {
     const project = currentProject(); if (!project) return;
-    $("mProj").textContent = project.name; $("tName").value = "";
+    $("mProj").textContent = project.name; $("tName").value = nextFreeName("Development", project.tabs); showFieldError("tNameErr", "");
     $("tStat").textContent = ""; $("tStat").classList.remove("bad"); $("tOnly").checked = true;
     updateFolderDisplay("tab", project.folder);
     openCreationCrew("tab");
@@ -72,7 +94,7 @@
   }
   function openProjectDialog(opener) {
     const defaultFolder = serverState?.settings?.folders?.defaultProjectFolder ?? "";
-    $("pName").value = ""; $("pOnly").checked = true; updateFolderDisplay("project", defaultFolder);
+    $("pName").value = ""; $("pOnly").checked = true; updateFolderDisplay("project", defaultFolder); showFieldError("pNameErr", "");
     $("pFolderHelp").textContent = defaultFolder ? `Starts in your default folder, ${defaultFolder}. Browse to pick another.` : "No default folder is set. Browse to pick one, or set it in Settings, Folders.";
     $("npStat").classList.remove("bad");
     openCreationCrew("project");
@@ -111,7 +133,8 @@
     const project = currentProject(); if (!project || !selectedTabFolder || pendingCreate) return;
     const fixed = fixedCrewUi?.creationFields("tab");
     if (!fixed) { creationUnavailable("tStat"); return; }
-    const name = $("tName").value.trim() || "Development";
+    const name = $("tName").value.trim(), problem = nameProblem($("tName").value, project.tabs, "tab");
+    if (problem) { showFieldError("tNameErr", problem); $("tName").focus(); return; }
     if (!send({ type: "addTab", projectId: project.id, name, ...fixed, folder: selectedTabFolder, projectOnly: $("tOnly").checked })) return;
     pendingCreate = { kind: "tab", projectId: project.id, knownTabIds: new Set(project.tabs.map((tab) => tab.id)) };
     $("tStat").textContent = "Creating…"; $("tStat").classList.remove("bad");
@@ -119,6 +142,8 @@
   }
   function createProject() {
     const name = $("pName").value.trim(); if (!name || !selectedProjectFolder || pendingCreate) return;
+    const problem = nameProblem($("pName").value, projects(), "project");
+    if (problem) { showFieldError("pNameErr", problem); $("pName").focus(); return; }
     const fixed = fixedCrewUi?.creationFields("project");
     if (!fixed) { creationUnavailable("npStat"); return; }
     const id = `project-${slug(name)}-${Date.now().toString(36)}`;
@@ -140,7 +165,8 @@
     const pop = $("seatPop");
     const focusKey = document.activeElement?.closest?.("#seatPop") ? focusKeyOf(document.activeElement) : null;
     const runs = liveRuns(tab, seat), line = seatLine(tab, seat), blocked = !seat.isLeader && seatBlocked(tab, seat);
-    const now = seat.isLeader && seat.status === "idle" && !tab.derived?.leaderTurnActive && line.cls !== "waiting" ? (tab.leaderStatus === "ready" ? "Ready for your next message" : "Ready. The session starts with your first message") : !seat.isLeader && (seat.status === "idle" || !seat.status) && !blocked ? `Ready. Starts when ${leaderName(tab)} hands over a brief, or when you press Run` : line.text;
+    const notReady = line.text === "Not ready" ? tab.fixedCrew?.readiness?.[seat.slot] : null;
+    const now = notReady ? `Not ready: ${notReady.reason ?? "its model cannot be used"}` : seat.isLeader && seat.status === "idle" && !tab.derived?.leaderTurnActive && line.cls !== "waiting" ? (tab.leaderStatus === "ready" ? "Ready for your next message" : "Ready. The session starts with your first message") : !seat.isLeader && (seat.status === "idle" || !seat.status) && !blocked ? `Ready. Starts when ${leaderName(tab)} hands over a brief, or when you press Run` : line.text;
     const alive = seat.isLeader && (tab.leaderStatus === "ready" || tab.derived?.leaderTurnActive || seat.status === "working" || seat.status === "waiting");
     // The Advisor fact is for any seat whose CLI can take one (CliCap.advisor); it shows the seat's saved advisor, and this card has no control to change it.
     const advisorRow = cliCap(seat.cli)?.advisor ? `<div class="rowb"><span>Advisor</span><span class="v" style="color:var(--adv)"><span>✦ ${esc(seat.advisor ? formatModel(seat.cli, seat.advisor) : "Off")}</span></span><span></span></div>` : "";
@@ -192,8 +218,7 @@
     openModal("avModal", opener);
     fixRadios($("avModal"));
   }
-  // A picture must decode before it replaces the old one: broken bytes keep the old picture, and the picker says why.
-  function decodes(src) { return new Promise((resolve) => { const probe = new Image(); probe.onload = () => resolve(probe.naturalWidth > 0); probe.onerror = () => resolve(false); probe.src = src; }); }
+  // A picture must decode (decodes, 07b-attachments.js) before it replaces the old one: broken bytes keep the old picture, and the picker says why.
   async function uploadMe(file) {
     if (!file || !file.type.startsWith("image/")) { showToast("Choose an image file"); return; }
     const reader = new FileReader();
@@ -232,11 +257,22 @@
     const s = Math.max(0, Math.round(Number(seconds) || 0)), m = Math.round(s / 60);
     return s < 60 ? `${s} second${s === 1 ? "" : "s"} ago` : `${m} minute${m === 1 ? "" : "s"} ago`;
   }
-  function folderBusyLine(item) {
-    const writer = item?.writer;
-    if (writer) return `${writer.seatName} (${writer.roleLabel}) in your ${writer.tabName} tab is writing code in this folder right now.`;
+  // The server warns about related folders too (the same folder, a parent or a subfolder: server/folder-activity.ts relatedFolders). The page names
+  // the relation only where it knows both real paths (another tab of ours); an outside session's folder is never guessed from its record.
+  function folderRelation(mine, theirs) {
+    const norm = (path) => String(path ?? "").replace(/[\\/]+$/, "").replaceAll("\\", "/").toLowerCase(), a = norm(mine), b = norm(theirs);
+    if (!a || !b) return "";
+    return a === b ? "in this same folder" : b.startsWith(`${a}/`) ? "in a subfolder of this folder" : a.startsWith(`${b}/`) ? "in a parent folder of this one" : "";
+  }
+  function folderBusyLine(item, tabId = currentTab()?.id) {
+    const writer = item?.writer, folder = findTab(tabId)?.folder;
+    if (writer) {
+      const others = allTabs().map(({ tab }) => tab).filter((tab) => tab.id !== tabId && tab.name === writer.tabName);
+      const where = others.length === 1 ? folderRelation(folder, others[0].folder) : "";
+      return `${writer.seatName} (${writer.roleLabel}) in your ${writer.tabName} tab is writing code ${where || "in this folder or a related one (a parent or a subfolder)"} right now.`;
+    }
     const tool = typeof item?.tool === "string" ? item.tool : "";
-    return tool ? `${"AEIOU".includes(tool[0]) ? "An" : "A"} ${tool} session outside Command Center was active here ${folderBusyAgo(item.agoSeconds)}.` : `Something outside Command Center changed files here ${folderBusyAgo(item?.agoSeconds)}.`;
+    return tool ? `${"AEIOU".includes(tool[0]) ? "An" : "A"} ${tool} session outside Command Center was active ${folderBusyAgo(item.agoSeconds)} in this folder or a related one (the same folder, a parent or a subfolder).` : `Something outside Command Center changed files in this folder ${folderBusyAgo(item?.agoSeconds)}.`;
   }
   function startRun(confirmBusy) {
     const prompt = $("runPrompt").value.trim(); if (!runTarget || !prompt || pendingRun || runUnknown) return;
@@ -269,12 +305,12 @@
     const bad = '<span class="bad">This picture could not be shown: the file did not decode as an image.</span>';
     const box = $("viewerFiles");
     if (path) {
-      const name = String(path).split(/[\\/]/).at(-1) || "Screenshot";
+      const name = shotName(tab, path);
       box.className = "bigshot";
       box.innerHTML = `<div class="bar2"><button type="button" class="btn sm" data-shot-grid>${ICONS.back}All screenshots</button><b title="${esc(name)}">${esc(name)}</b><span>${index + 1} of ${paths.length}</span><span class="spacer"></span><button type="button" class="btn sm" data-shot-fit aria-pressed="${String(viewerState.actual)}">${viewerState.actual ? "Fit to window" : "Actual size"}</button><button type="button" class="btn sm" data-shot-step="-1"${index > 0 ? "" : " disabled"}>Prev</button><button type="button" class="btn sm" data-shot-step="1"${index < paths.length - 1 ? "" : " disabled"}>Next</button></div><figure class="frame viewer-file${viewerState.actual ? " actual" : ""}"><img src="${esc(transcriptImageUrl(path))}" alt="${esc(name)}">${bad}</figure>`;
     } else {
       box.className = "";
-      box.innerHTML = `<div class="viewer-files">${paths.map((item, position) => { const name = String(item).split(/[\\/]/).at(-1) || "Screenshot"; return `<figure class="viewer-file"><button type="button" data-shot-open="${position}" aria-label="Open ${esc(name)} at full size"><img src="${esc(transcriptImageUrl(item))}" alt="">${bad}</button><span title="${esc(name)}">${esc(name)}</span></figure>`; }).join("")}</div><p class="faint" style="font-size:12.5px;margin:0">Click a screenshot to check it at full size.</p>`;
+      box.innerHTML = `<div class="viewer-files">${paths.map((item, position) => { const name = shotName(tab, item); return `<figure class="viewer-file"><button type="button" data-shot-open="${position}" aria-label="Open ${esc(name)} at full size"><img src="${esc(transcriptImageUrl(item))}" alt="">${bad}</button><span title="${esc(name)}">${esc(name)}</span></figure>`; }).join("")}</div><p class="faint" style="font-size:12.5px;margin:0">Click a screenshot to check it at full size.</p>`;
     }
     box.querySelectorAll("img").forEach((image) => {
       const broken = () => image.closest("figure")?.classList.add("broken");

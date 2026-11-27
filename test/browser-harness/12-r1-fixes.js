@@ -63,8 +63,8 @@
     closeAll(); await sleep(30);
 
     // F03: a Save that went unknown is confirmed only when the saved revision moved past the one it started from.
-    const savedBefore = { chat: seedTab().chatRevision, saved: seedTab().savedRevision };
-    seedTab().chatRevision = 5; seedTab().savedRevision = 5; deliverSeed(); await sleep(30);
+    const savedBefore = { chat: seedTab().chatRevision, saved: seedTab().savedRevision, save: seedTab().save };
+    seedTab().chatRevision = 6; seedTab().savedRevision = 5; seedTab().save = { eligible: true, state: "ready", reason: null }; deliverSeed(); await sleep(30);
     window.__ccSaveDeferred = true;
     $("saveBtn").click();
     await dropAndReconnect("reconnect after a Save with no answer");
@@ -76,7 +76,7 @@
     await dropAndReconnect("reconnect after a second Save with no answer"); await sleep(30);
     const moved = { status: $("saveSt").textContent, button: $("saveBtn").textContent };
     check("a Save that went unknown is confirmed when the saved revision moved past its start", moved.status !== "Save not confirmed" && !moved.button.includes("Retry save"), moved);
-    window.__ccSaveDeferred = false; seedTab().chatRevision = savedBefore.chat; seedTab().savedRevision = savedBefore.saved; deliverSeed(); await sleep(30);
+    window.__ccSaveDeferred = false; seedTab().chatRevision = savedBefore.chat; seedTab().savedRevision = savedBefore.saved; seedTab().save = savedBefore.save; deliverSeed(); await sleep(30);
 
     // F04: a create whose reply was lost must not lock both Create buttons for good.
     $("addProj").click(); requireElement("#projModal[aria-hidden=false]");

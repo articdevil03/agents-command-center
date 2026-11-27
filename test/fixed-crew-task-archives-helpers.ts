@@ -36,5 +36,6 @@ export async function serveTask(ev: Page["ev"], waitFor: Page["waitFor"], state:
   const from = await count(ev);
   await deliverState(ev, state, `state.projects[0].tabs.find((t)=>t.id===${J(task.tabId)}).fixedTask=${J(summary(task))}`);
   const request = await read(ev, waitFor, from, "getFixedTask");
-  await deliver(ev, { type: "fixedTask", requestId: request.requestId, tabId: request.tabId, task });
+  await deliver(ev, { type: "fixedTask", requestId: request.requestId, tabId: request.tabId, task,
+    shippingOffer: { tabId: request.tabId, repository: false, commit: false, push: false, branch: null, defaults: [], digest: "f".repeat(64), unavailable: "Not a Git folder" } });
 }

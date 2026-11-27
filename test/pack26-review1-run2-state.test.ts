@@ -102,13 +102,15 @@ test("P26R2A budget real Git and evidence routes reject before publication or ev
   const f = await socketGitFixture();
   try {
     f.worker({}); const check = await f.action("check"); assert.equal(check.ok, true, check.text); await f.ended(check.value.runId);
+    const gitStartsBefore = f.rows("git-spawn.jsonl").length;
+    assert.ok(gitStartsBefore > 0, "the check worker's scratch Git discovery was observed");
     const taskFile = join(f.server.data, "tasks", "fixed.json"), before = readFileSync(taskFile);
     unlinkSync(join(f.server.work, "owned.txt")); populate(join(f.server.work, "owned.txt"), 5000, 1);
     const evidence = await f.verify(check.value.runId);
     assert.equal(evidence.ok, false); assert.match(evidence.text, /4,096-entry\/64-MiB/);
     assert.equal(f.journal().executions.find((e: any) => e.id === check.value.runId).consumed, false);
-    const git = await f.call(); assert.equal(git.body.result.isError, true); assert.match(git.body.result.content[0].text, /active reservation/, "unconsumed check still has its independent task gate");
-    assert.deepEqual(readFileSync(taskFile), before); assert.equal(f.rows("git-spawn.jsonl").length, 0);
+    const git = await f.call(); assert.equal(git.body.result.isError, true); assert.match(git.body.result.content[0].text, /verify_task_evidence/, "unconsumed check still has its independent task gate");
+    assert.deepEqual(readFileSync(taskFile), before); assert.equal(f.rows("git-spawn.jsonl").length, gitStartsBefore, "refused shipping starts no additional Git command");
   } finally { await f.close(); }
 });
 

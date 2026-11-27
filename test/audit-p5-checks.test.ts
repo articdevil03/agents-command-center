@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, lstatSync, unlinkSync, rmdirSync } from "node:fs";
@@ -9,10 +10,6 @@ import { assertTaskGate } from "../server/fixed-crew/task-gates.ts";
 const root = mkdtempSync(join(tmpdir(), "cc-p5-checks-"));
 const previous = { TEMP: process.env.TEMP, TMP: process.env.TMP };
 process.env.TEMP = root; process.env.TMP = root;
-const { loadFixed, fixtureWorkspaces, endRun, source, connect } = await import("./round2-helpers.ts");
-const { loadRunnerHarness, isolatedRun, isolatedRunnerProc } = await import("./round2-runner-fixture.ts");
-const { config } = await import("./round2-setup.ts");
-const { opencodeConfig } = await import("../server/runner-crew.ts");
 after(() => {
   for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   function remove(folder: string) {
@@ -26,6 +23,11 @@ after(() => {
   }
   remove(root);
 });
+
+const { loadFixed, fixtureWorkspaces, endRun, source, connect } = await import("./round2-helpers.ts");
+const { loadRunnerHarness, isolatedRun, isolatedRunnerProc } = await import("./round2-runner-fixture.ts");
+const { config } = await import("./round2-setup.ts");
+const { opencodeConfig } = await import("../server/runner-crew.ts");
 
 const noShipping = "Do not run git commit or git push: shipping happens only through the app's own commit and push actions.";
 const honesty = /can run commands and may write files/i;
@@ -53,7 +55,12 @@ for (const cli of ["claude", "codex", "opencode"] as const) test(`P5 ${cli} comm
       assert.equal(permissions.bash, capability ? "allow" : "deny");
       assert.equal(permissions.edit, "deny");
     }
-    const brief = readFileSync(options.env.CC_BRIEF_PATH, "utf8");
+    const brief = readFileSync(join(harness.logsDir, `${run.seatKey}-${started.timestamp}.brief.txt`), "utf8");
+    if (cli === "claude") {
+      assert.equal(options.env.CC_BRIEF_PATH, undefined);
+      assert.equal(proc.stdin.text, brief, "Claude receives the exact saved brief bytes");
+      assert.equal(proc.stdin.writableEnded, true, "Claude receives EOF after its brief");
+    } else assert.equal(readFileSync(options.env.CC_BRIEF_PATH, "utf8"), brief);
     const report = readFileSync(join(harness.logsDir, `${run.seatKey}-${started.timestamp}.log`), "utf8");
     if (capability) { assert.match(brief, honesty); assert.match(report, honesty); assert.ok(brief.includes(noShipping)); assert.ok(report.includes(noShipping)); }
     else { assert.doesNotMatch(brief, honesty); assert.doesNotMatch(report, honesty); }
@@ -76,7 +83,7 @@ async function fixture(serverSource = source, cli = "claude") {
   const seats = Object.fromEntries(Object.entries(tab.fixedCrew!.preferences).map(([slot, preference]: any) => [slot, preference.assignment]));
   store.create(tab.id, { id: "plan", scope: "Check file", criteria: ["Works"], blocks: [{ id: "one", scope: "File", paths: ["a.txt"] }],
     risk: { level: "small", reason: "Contained", paths: ["a.txt"], verification: ["unit"] }, visibleWork: false, large: false,
-    integration: false, design: false, paths: ["a.txt"], consumers: [], sharedInputs: [], checks: ["unit"], shipping: [], reviewReason: "Independent" }, seats, store.actor("planner"));
+    integration: false, design: false, paths: ["a.txt"], consumers: [], sharedInputs: [], checks: ["unit"], shipping: [], flagReasons: { visibleWork: "Whether the work is visible", large: "Contained scope", integration: "Declared reach", design: "Whether design is needed" }, reviewReason: "Independent" }, seats, store.actor("planner"));
   let sequence = 0;
   const get = () => store.get(tab.id)!;
   const expected = () => { const task = get(); return { taskId: task.id, planVersion: task.planVersion, recordRevision: task.recordRevision }; };

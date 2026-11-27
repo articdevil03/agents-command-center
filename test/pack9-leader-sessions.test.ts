@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 // Pack 9, a live leader's own sessions never age out of the own-session list (server/folder-activity.ts keeps an id 10 minutes after it was last reported).
 // The real Codex and OpenCode leaders run against their fake CLIs on a fake clock wired the way server/index.ts wires them: a window per turn, onSession -> noteSession.
 // A turn 11+ minutes after the first writes the leader's own record (created before this turn's window), and neither a chat nor a Run may be held for it; a stranger still is.
@@ -55,8 +56,8 @@ async function scenario(kind: Kind, options: { child: boolean }): Promise<void> 
   } as LeaderCallbacks;
   const seat = kind === "codex" ? { model: "gpt-6-sol", effort: "high" } : { model: "fakeprov/fake-model", effort: "max" };
   const leader: LeaderHandle = kind === "codex"
-    ? createCodexLeader(seat, work, cb, { tools: [], mode: "bypass", ask: async () => true, spawnFn: spawnFakeLeaderCli as any })
-    : createOpencodeLeader(seat, work, cb, { bridge: { url: `http://127.0.0.1:${(bridge.address() as { port: number }).port}/mcp`, token: "bridge-token-0123456789abcdef0123456789abcdef" }, mode: "bypass", ask: async () => true, spawnFn: spawnFakeLeaderCli as any });
+    ? createCodexLeader(seat, work, cb, { crewOnly: () => false, tools: [], mode: "bypass", ask: async () => true, spawnFn: spawnFakeLeaderCli as any })
+    : createOpencodeLeader(seat, work, cb, { crewOnly: () => false, bridge: { url: `http://127.0.0.1:${(bridge.address() as { port: number }).port}/mcp`, token: "bridge-token-0123456789abcdef0123456789abcdef" }, mode: "bypass", ask: async () => true, spawnFn: spawnFakeLeaderCli as any });
   const until = async (check: () => boolean, label: string) => { for (const end = Date.now() + 20_000; Date.now() < end;) { if (check()) return; await sleep(20); } assert.fail(label); };
   // The same shape as index.ts: a window for the turn, closed when the turn is reported over.
   const turn = async (text: string) => {

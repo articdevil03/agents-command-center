@@ -1,3 +1,4 @@
+import { fixture } from "./pack29-cli-install.setup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
@@ -5,7 +6,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { writeFileSync } from "node:fs";
 import { CLI_CATALOG } from "../server/settings/cli-catalog.ts";
 import { SettingsService } from "../server/settings/service.ts";
-import { fixture } from "./pack29-cli-install.setup.ts";
 import { setEnv } from "./temp-root.ts";
 
 test("test mode default managed login refuses every managed tool before spawn or stdin", async (t) => {

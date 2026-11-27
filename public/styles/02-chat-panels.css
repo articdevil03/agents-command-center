@@ -1,5 +1,13 @@
 /* chat */
 #view{flex:1;min-height:0;overflow:auto;padding:26px 24px 10px}
+/* Where the chat goes on past an edge (above the Allow/Deny card, under the status line), it fades out over 18px instead of
+   stopping on a half-cut line. Driven by the view's own scroll position; a view that does not scroll gets no fade. */
+@property --view-fade-top{syntax:"<length>";inherits:false;initial-value:0px}
+@property --view-fade-bottom{syntax:"<length>";inherits:false;initial-value:0px}
+@keyframes view-edges{0%{--view-fade-top:0px;--view-fade-bottom:18px}4%{--view-fade-top:18px}96%{--view-fade-bottom:18px}100%{--view-fade-top:18px;--view-fade-bottom:0px}}
+@supports (animation-timeline:scroll()){
+  #view{mask-image:linear-gradient(to bottom,transparent,#000 var(--view-fade-top),#000 calc(100% - var(--view-fade-bottom)),transparent);animation:view-edges linear both;animation-timeline:scroll(self)}
+}
 .thread{max-width:760px;margin:0 auto;display:grid;gap:22px}
 .msg{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px}
 .msg > img,.msg .uav{width:34px;height:34px;border-radius:10px;object-fit:cover}
@@ -223,3 +231,32 @@ button.run:hover{background:var(--hv-sf)}
 .ask .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
 .ask.ok{background:var(--t-green)} .ask.ok .h{color:var(--working-text)}
 .ask.stop{background:var(--t-red)} .ask.stop .h{color:var(--danger-text)}
+
+/* Pack B, B8: Save's reason and receipt under the status line, composer Stop, page notes, name errors, typed phrases, counters */
+/* Save's result, on its own row of the status line right under the Save button (its right edge lines up with Save's, past the 32px chat options button). */
+.saveline{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px 14px;padding:0 42px 0 0;font-size:12.5px;line-height:1.4;color:var(--text-3);min-width:0;text-align:right}
+.saveline span{min-width:0;overflow-wrap:anywhere}
+.saveline .ok{color:var(--working-text)} .saveline .bad{color:var(--danger-text)} .saveline .warn{color:var(--warn-text)}
+.tool.stopreply{background:var(--t-red);color:var(--danger-text);font-weight:500;flex:none}
+.tool.stopreply:hover:not(:disabled){background:var(--t-red);color:var(--danger-text);box-shadow:var(--danger-sh)}
+.tool.stopreply i{width:9px;height:9px;border-radius:2px;background:currentColor;flex:none}
+.msg.page-note p{color:var(--text-2)}
+.setup-hint{display:grid;justify-items:center;gap:10px;text-align:center;padding:9vh 0 0}
+.setup-hint p{margin:0;color:var(--text-2);max-width:48ch;overflow-wrap:anywhere}
+.qhead{margin:0;padding:0 4px;font-size:12px;color:var(--text-3);overflow-wrap:anywhere}
+.field-err{margin:0;font-size:12.5px;color:var(--danger-text);overflow-wrap:anywhere}
+.dup-hint{font-size:11.5px;font-weight:500;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;flex:0 1 auto;min-width:0}
+.phrase-box{display:grid;gap:4px;flex:1 1 220px;min-width:0}
+.phrase-need{font-size:12px;color:var(--text-2);overflow-wrap:anywhere}
+.phrase-need b{font-weight:600;color:var(--text);font-family:var(--mono);font-size:11.5px}
+.phrase-state{font-size:11.5px;color:var(--text-3)} .phrase-state.ok{color:var(--working-text)}
+.phrase-box .phrase{flex:none;width:100%}
+.sempty.warn{color:var(--warn-text);overflow-wrap:anywhere}
+.fc-bytes{font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fc-bytes[data-level="near"]{color:var(--warn-text)} .fc-bytes[data-level="over"]{color:var(--danger-text);white-space:normal}
+.fc-note.fc-ready{color:var(--danger-text)}
+.fc-note.fc-actual{color:var(--text-2)}
+.file .fnm{display:block}
+.att.err{flex-wrap:wrap;max-width:min(420px,100%);row-gap:2px}
+.att.err .att-why{flex:1 0 100%;white-space:normal;overflow-wrap:anywhere;color:var(--danger-text);order:3}
+.apv code{word-break:normal;overflow-wrap:anywhere}

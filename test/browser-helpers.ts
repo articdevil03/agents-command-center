@@ -123,7 +123,7 @@ window.addEventListener("error",e=>window.__ccErrors.push(String(e.message||e.ta
 window.addEventListener("unhandledrejection",e=>window.__ccErrors.push(String(e.reason?.message||e.reason||"unhandled rejection")));
 const __ccConsoleError=console.error.bind(console);
 console.error=(...a)=>{window.__ccErrors.push("console.error: "+a.map(String).join(" "));__ccConsoleError(...a)};
-function __ccObserve(raw){try{const m=JSON.parse(raw);window.__received.push(m);if(m.type==="chatMessage"){const extra=Object.keys(m).filter(k=>!["type","tabId","revision","role","text","images","files","requestId","at"].includes(k));if(extra.length)window.__ccErrors.push("chatMessage fixture has fields the server never sends: "+extra.join(","))}if(m.type==="state"){window.__latestState=m;window.__states.push(m)}}catch{}}
+function __ccObserve(raw){try{const m=JSON.parse(raw);window.__received.push(m);if(m.type==="chatMessage"){const extra=Object.keys(m).filter(k=>!["type","tabId","revision","role","text","images","files","imageNames","fileNames","requestId","at"].includes(k));if(extra.length)window.__ccErrors.push("chatMessage fixture has fields the server never sends: "+extra.join(","))}if(m.type==="state"){window.__latestState=m;window.__states.push(m)}}catch{}}
 if(new URLSearchParams(location.search).get("mode")==="fake"){
  class FakeWebSocket{
   static OPEN=1;static CONNECTING=0;

@@ -9,7 +9,7 @@ if (process.argv[2] === 'native-hook') {
 const base = process.argv[2], args = process.argv.slice(3);
 const optionsFile = path.join(base, 'git-process-options.json');
 const options = () => { try { return JSON.parse(fs.readFileSync(optionsFile, 'utf8')); } catch { return {}; } };
-const folder = args[args.indexOf('-C') + 1], command = args.slice(args.indexOf('-C') + 2);
+const folder = args[args.indexOf('-C') + 1], command = args.slice(args.indexOf('-C') + 2).filter((arg) => arg !== '--no-literal-pathspecs');
 const kind = command[0];
 const stateFile = path.join(base, 'git-process-state.json');
 let state = { commits: 0, subject: '' };
@@ -22,7 +22,11 @@ const finish = () => {
     fs.writeFileSync(file, 'AFTER!'); fs.utimesSync(file, old.atime, old.mtime);
   }
   let out = '';
-  if (kind === 'rev-parse') out = command[1] === '--is-inside-work-tree' ? 'true' : String.fromCharCode(97 + state.commits).repeat(40);
+  if (kind === 'rev-parse') out = command[1] === '--is-inside-work-tree' ? 'true'
+    : command[1] === '--show-toplevel' ? folder
+    : command.includes('--git-common-dir') ? path.join(folder, '.git')
+    : command.includes('--git-path') ? path.join(folder, '.git', 'info', 'exclude')
+    : command[1] === '--absolute-git-dir' ? path.join(folder, '.git') : String.fromCharCode(97 + state.commits).repeat(40);
   if (kind === 'symbolic-ref') out = 'refs/heads/main\n';
   if (kind === 'remote') out = command[1] === 'get-url' ? 'https://example.invalid/repo\n' : 'origin\n';
   if (kind === 'for-each-ref') out = command[1].includes('remotename') ? 'origin\0refs/heads/main\n' : 'refs/remotes/origin/main\n';

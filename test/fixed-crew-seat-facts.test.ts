@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editorTestMs, withPage, skipped, delay, deliverState, sentOf, press, J, type Page } from "./pack18-editor-harness.ts";
@@ -152,7 +153,7 @@ test("FCPERSONAL avatar: your own picture still has presets and upload with the 
     const seam = (decodes: boolean) => ev(`(()=>{
       window.__real={FileReader:window.FileReader,Image:window.Image,fetch:window.fetch};window.__readers=[];window.__fetches=[];
       window.FileReader=class{readAsDataURL(file){this.file=file;window.__readers.push(this)}};
-      window.Image=class{set src(v){this._s=v;setTimeout(()=>{if(${decodes}){this.naturalWidth=1;this.onload&&this.onload()}else this.onerror&&this.onerror()},0)}get src(){return this._s}};
+      window.Image=class{decode(){this.naturalWidth=${decodes}?1:0;return ${decodes}?Promise.resolve():Promise.reject(new Error('synthetic decode refusal'))}set src(v){this._s=v;setTimeout(()=>{if(${decodes}){this.naturalWidth=1;this.onload&&this.onload()}else this.onerror&&this.onerror()},0)}get src(){return this._s}};
       window.fetch=function(url,...rest){window.__fetches.push(String(url));return window.__real.fetch.call(this,url,...rest)};return true})()`);
     const unseam = () => ev(`(()=>{if(window.__real){window.FileReader=window.__real.FileReader;window.Image=window.__real.Image;window.fetch=window.__real.fetch;delete window.__real}return true})()`);
     const choose = (type: string) => ev(`(()=>{const input=document.querySelector("#avUp");const file=new File(["x"],"p",{type:${J(type)}});Object.defineProperty(input,"files",{value:[file],configurable:true});input.dispatchEvent(new Event("change"));return window.__readers.length})()`);

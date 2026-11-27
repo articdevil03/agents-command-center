@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, shell, screen, ipcMain, dialog, session } from "electron";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, promises as fsPromises } from "node:fs";
 import { join, dirname } from "node:path";
 import { root, smokeReadyFile, smokeStopFile } from "./config.js";
 import { serverProcess, appKey, serverStopping, startServer, stopServer } from "./server-process.js";
@@ -7,6 +7,7 @@ import { MIN_WIDTH, MIN_HEIGHT, readWindowBounds, writeWindowBounds } from "./wi
 import { classifyNavigation, isAllowedObsidianUrl, wireNavigationPolicy } from "./navigation.js";
 import { showClosingNoticeUntil } from "./closing-notice.js";
 import { shellPage, errorPage, showingFailure } from "./shell-page.js";
+import { registerMemoryExport } from "./memory-export.js";
 
 const SMOKE_STOP_TIMEOUT_MS = 30_000;
 const BG_COLOR = "#0a0a0c";
@@ -173,6 +174,12 @@ function registerFolderPicker() {
     const result = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory"] });
     return result.canceled ? null : result.filePaths?.[0] ?? null;
   });
+  // Save a memory export: the flow checks the caller is the app's own main frame and talks only to this run's server (electron/memory-export.js).
+  // Everything is looked up when the owner exports, so nothing here runs at startup.
+  registerMemoryExport(handle, () => ({
+    window: mainWindow, appOrigin, appKey, dialog, now: () => new Date(),
+    fetch: (...args) => fetch(...args), open: (...args) => fsPromises.open(...args), unlink: (...args) => fsPromises.unlink(...args), lstat: (...args) => fsPromises.lstat(...args),
+  }));
   handle("cc:open-obsidian", async (_event, url) => {
     if (!isAllowedObsidianUrl(url)) return { ok: false, message: "Only obsidian links are allowed" };
     await shell.openExternal(url);

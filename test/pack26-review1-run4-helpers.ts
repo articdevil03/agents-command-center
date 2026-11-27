@@ -1,3 +1,4 @@
+import "./pack-b-isolation.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,12 +65,13 @@ export async function run4Fixture(t: { after: (fn: () => any) => void }, overrid
   const plan = { ...testPlan(), shipping: [], ...overrides };
   await worker("planning", { plan });
   const approve = () => ws.message({ type: "approveFixedPlan", requestId: `owner-${task().recordRevision}`, tabId, ...expected() });
-  approve(); assert.ok(task().ownerScopeApproval);
+  // The app sends the Leader one notice turn after an owner approval; a real owner waits for its reply before the next action.
+  approve(); assert.ok(task().ownerScopeApproval); await settleLeaderTurns(server);
   const ready = async () => {
     if (plan.visibleWork) {
       await worker("rough"); await worker("visualCheck"); await worker("inspect");
       ws.message({ type: "approveFixedRough", requestId: "rough-owner", tabId, ...expected(), roughRevision: task().roughRevision });
-      assert.ok(task().ownerRoughApproval);
+      assert.ok(task().ownerRoughApproval); await settleLeaderTurns(server);
       await worker("polish");
     } else await worker("build");
     await worker("check"); await worker("review");

@@ -117,7 +117,7 @@ test("a leader-started worker is never held: it launches, and says once per outs
       assert.deepEqual(live.map((m) => m.text), [line], "sent to the open page as a chat line");
       const saved = readFileSync(join(server.data, "chats", `${TAB_A}.jsonl`), "utf8").trim().split("\n").map((row) => JSON.parse(row)).filter((row) => row.role === "notice");
       assert.deepEqual(saved.map((row) => row.text), [line], "saved with the chat, so it survives a restart");
-      const history = kept.messages.find((m) => m.type === "chatHistory" && m.tabId === TAB_A);
+      const history = await kept.wait(() => kept.messages.find((m) => m.type === "chatHistory" && m.tabId === TAB_A), "replayed notice history");
       assert.deepEqual(history.messages.filter((m: any) => m.role === "notice").map((m: any) => m.text), [line], "a new connection reads it back");
       assert.equal(readFileSync(join(server.temp, "fake-leader.log"), "utf8").includes("outside Command Center"), false, "never sent to the leader");
     } finally { kept.close(); }

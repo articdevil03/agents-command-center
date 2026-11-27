@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import test from "node:test";
 import { KILL_TIMEOUT_MS, LIST_TIMEOUT_MS, SWEEP_CAP_MS } from "../server/leader-common/types.ts";
 import assert from "node:assert/strict";
@@ -5,7 +6,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { request as httpRequest } from "node:http";
 import { mkdtempSync, mkdirSync, renameSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { join, resolve } from "node:path";
 import { WebSocket } from "ws";
@@ -14,6 +14,7 @@ import { importWithTempDataRoot, newAppKey, keyedWsUrl } from "./temp-root.ts";
 import { attachCrashCatcher, crashFactsAfterDeath } from "./crash-catcher.ts";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { waitForServerStart } from "./server-start.ts";
+import { disableFixtureCrewOnly } from "./crew-only-fixture.ts";
 
 // The server modules that read their data root at import (config.ts and everything importing it) are loaded on a fresh temp folder,
 // never on the repo's own (live) config/. The servers this file starts get their own data folders.
@@ -124,143 +125,150 @@ export async function boot(options: Boot) {
   // Loaded here, not at the top: the fixture reaches config.ts, which must first be imported on the temp data root (see the import above).
   const { fixedProject, fixedTab, fixedWorkspaces } = await import("./fixed-server-fixture.ts");
   const temp = mkdtempSync(join(tmpdir(), "cc-anycli-"));
-  const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work");
-  mkdirSync(home); mkdirSync(work); mkdirSync(join(data, "config"), { recursive: true });
-  const leader = { cli: options.leader.cli as "claude", model: options.leader.model, effort: options.leader.effort, ...(options.advisor ? { advisor: options.advisor } : {}) };
-  const worker = { cli: "claude" as const, model: options.workerModel ?? WORKER.model, effort: options.workerEffort ?? WORKER.effort };
-  const reader = { cli: "claude" as const, model: READER.model, effort: READER.effort };
-  writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("anycli", work, [fixedTab(TAB, work, { leader, [WORKER.slotId]: worker, [READER.slotId]: reader }, TAB)]), name: "AnyCli" }])));
-  const responses: Record<string, unknown> = {};
-  for (const cli of ["claude", ...(options.installed ?? [])]) responses[JSON.stringify([cli, "--version"])] = { code: 0, stdout: `${cli} 1.0.0`, stderr: "" };
-  // Exit code 1 is neither "ran" nor "not found": installed stays null (not checked).
-  for (const cli of options.unknown ?? []) responses[JSON.stringify([cli, "--version"])] = { code: 1, stdout: "", stderr: "" };
-  const modelIds = ["fakeprov/fake-model", "opencode/glm-5.2"];
+  try {
+    const home = join(temp, "home"), data = join(temp, "data"), work = join(temp, "work");
+    mkdirSync(home); mkdirSync(work); mkdirSync(join(data, "config"), { recursive: true });
+    // Adapter and crew scenarios explicitly opt out of the separate Leader guard.
+    disableFixtureCrewOnly(data, [TAB]);
+    const leader = { cli: options.leader.cli as "claude", model: options.leader.model, effort: options.leader.effort, ...(options.advisor ? { advisor: options.advisor } : {}) };
+    const worker = { cli: "claude" as const, model: options.workerModel ?? WORKER.model, effort: options.workerEffort ?? WORKER.effort };
+    const reader = { cli: "claude" as const, model: READER.model, effort: READER.effort };
+    writeFileSync(join(data, "config", "workspaces.json"), JSON.stringify(fixedWorkspaces([{ ...fixedProject("anycli", work, [fixedTab(TAB, work, { leader, [WORKER.slotId]: worker, [READER.slotId]: reader }, TAB)]), name: "AnyCli" }])));
+    const responses: Record<string, unknown> = {};
+    for (const cli of ["claude", ...(options.installed ?? [])]) responses[JSON.stringify([cli, "--version"])] = { code: 0, stdout: `${cli} 1.0.0`, stderr: "" };
+    // Exit code 1 is neither "ran" nor "not found": installed stays null (not checked).
+    for (const cli of options.unknown ?? []) responses[JSON.stringify([cli, "--version"])] = { code: 1, stdout: "", stderr: "" };
+    const modelIds = ["fakeprov/fake-model", "opencode/glm-5.2"];
   responses[JSON.stringify(["opencode", "models", "--verbose"])] = { code: 0, stderr: "", stdout: modelIds.map((value) => {
     const [providerID, id] = value.split("/");
     return value + "\n" + JSON.stringify({ providerID, id, name: id, variants: { max: {}, high: {} } }, null, 2) + "\n";
   }).join("") };
   const script = join(temp, "cli.json"); writeFileSync(script, JSON.stringify({ responses }));
-  const cliLog = join(temp, "fake-cli.log");
-  const key = newAppKey();
-  // --report-on-fatalerror: a native crash (0xC0000409) leaves its report in the test's temp folder, where withServer reads it before the cleanup.
-  const child = spawn(process.execPath, ["--report-on-fatalerror", `--report-directory=${temp}`, "server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, HOME: home, USERPROFILE: home, CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_APP_KEY: key, CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1", CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER_CLI: "1", FAKE_LEADER_LOG: cliLog, ...(options.tree ? { CC_TEST_TREE_FILE: join(temp, "tree.json") } : {}), ...options.env } });
-  attachCrashCatcher(child.pid, "any-cli");
-  // Test seam for the boot-failure cleanup: a kill that does not work, so the cleanup's own failure report can be seen.
-  if (options.killDoesNothing) child.kill = () => false;
-  const ipc: any[] = [], messages: any[] = []; let log = "";
-  // The server's own exit, recorded as it happens: a dead server must fail the test and say how it died.
-  let exit: { code: number | null; signal: string | null; at: string } | null = null;
-  child.on("exit", (code, signal) => { exit = { code, signal, at: new Date().toISOString() }; });
-  // A send on a channel that is closing (a server killed under the crash catcher takes a moment to be gone) reports EPIPE as an event; the exit says how it ended.
-  child.on("error", () => { /* the exit event and the log tail carry the facts */ });
-  // stdout/stderr can still deliver data after "exit"; "close" means every stdio stream is drained.
-  const closed = new Promise<void>((ok) => child.once("close", () => ok()));
-  child.on("message", (m) => ipc.push(m)); child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
-  const wait = async <T>(fn: () => T, label: string, ms = KILL_TIMEOUT_MS + 5_000): Promise<NonNullable<T>> => {
-    const end = Date.now() + ms;
-    while (Date.now() < end) { const value = fn(); if (value) return value as NonNullable<T>; await sleep(10); }
-    assert.fail(`${label}: server log=${log.slice(-600)} last=${JSON.stringify(messages.filter((m) => m.type !== "state").slice(-6))} types=${messages.slice(-8).map((m) => m.type)}`);
-  };
-  // A boot that fails has returned no handle, so withServer cannot clean up after it: stop the socket and the child this boot started, wait for
-  // the child to be gone, and remove the temp folder before the failure is raised.
-  let opening: WebSocket | undefined;
-  const abandon = async (error: unknown): Promise<never> => {
-    opening?.terminate();
-    if (!exit) { try { child.kill(); } catch { /* already gone */ } await Promise.race([closed, sleep(5000)]); }
-    const stillRunning = child.exitCode === null && child.signalCode === null;
-    try { removeWithRetry(temp); } finally {
-      // The bounded wait above can end with the server still alive (the kill failed): that is a cleanup failure of its own, said out loud.
-      if (stillRunning) throw new Error(`cleanup failed: server ${child.pid} is still running after the kill and a 5000 ms wait; the boot failed first with: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-    }
-    throw error;
-  };
-  const state = () => messages.filter((m) => m.type === "state").at(-1);
-  // The server binds an OS-assigned port and prints it. A start that fails has already been stopped by waitForServerStart (and said so if it could not be), so only the temp folder is left.
-  const port = await waitForServerStart(child, () => log).catch((error) => {
-    try { removeWithRetry(temp); } catch { /* the start failure is the one to report */ }
-    throw error;
-  });
-  opening = new WebSocket(keyedWsUrl(`ws://127.0.0.1:${port}`, key), { origin: `http://127.0.0.1:${port}` });
-  const socket: WebSocket = opening;
-  socket.on("message", (raw) => messages.push(JSON.parse(String(raw))));
-  await once(socket, "open").then(() => { socket.send(JSON.stringify({ type: "hello" })); return wait(state, "initial state"); }).catch(abandon);
-  const tab = () => state().projects[0].tabs[0];
-  // A seat's current assignment in the state the client receives (undefined while nothing is assigned).
-  const seat = (slot: string) => { const assignment = tab().fixedCrew?.preferences?.[slot]?.assignment; return assignment ? { slot, ...assignment } : undefined; };
-  let number = 0, asked = false;
-  const h = {
-    port, temp, work, child, messages, exit: () => exit, log: () => log, state, tab, seat, wait, ipc,
-    cliEntries: () => (existsSync(cliLog) ? readFileSync(cliLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []) as any[],
-    savedFixed: () => JSON.parse(readFileSync(join(data, "config", "workspaces.json"), "utf8")).projects[0].tabs[0].fixedCrew as { preferences: Record<string, { assignment: any; source: string }>; roleExtras: Record<string, string> },
-    savedSeat: (slot: string) => JSON.parse(readFileSync(join(data, "config", "workspaces.json"), "utf8")).projects[0].tabs[0].fixedCrew.preferences[slot].assignment as any,
-    send: (payload: any) => socket.send(JSON.stringify(payload)),
-    // The made-up processes the server's process list also shows, and which of them cannot be killed (Boot.tree).
-    // Written beside the file and renamed over it: the server reads it at every list and kill and must never see half of it.
-    setTree: (extra: Array<{ pid: number; ppid: number; created: number }>, failKill: number[]) => { writeFileSync(join(temp, "tree.json.tmp"), JSON.stringify({ extra, failKill })); renameSync(join(temp, "tree.json.tmp"), join(temp, "tree.json")); },
-    // Every pretended kill of a made-up process the server was asked for, in order.
-    treeKills: () => (existsSync(join(temp, "tree.json.kills")) ? readFileSync(join(temp, "tree.json.kills"), "utf8").split("\n").filter((line) => line.endsWith("}")).map((line) => JSON.parse(line)) : []) as Array<{ pid: number; ok: boolean; at: number }>,
-    action: async (payload: any) => {
-      const requestId = `anycli_${++number}`; socket.send(JSON.stringify({ ...payload, requestId }));
-      return await wait(() => messages.find((m) => m.requestId === requestId && (m.type === "error" || m.type === "actionResult" || m.type === "permissionModeChanged")), payload.type);
-    },
-    // A fixed-crew assignment or role-extra change: answered by an error frame or an actionResult, the saved choice is then in the state.
-    assign: (slot: string, assignment: object | null) => h.action(assignment === null ? { type: "clearCrewAssignment", tabId: TAB, slot } : { type: "setCrewAssignment", tabId: TAB, slot, assignment }),
-    roleExtra: (slot: string, text: string) => h.action({ type: "setCrewRoleExtra", tabId: TAB, slot, text }),
-    chat: (text: string) => { const start = messages.length; socket.send(JSON.stringify({ type: "chat", tabId: TAB, text })); return start; },
-    turnEnded: (start: number) => messages.slice(start).filter((m) => (m.type === "chatDone" || m.type === "chatError") && m.tabId === TAB),
-    idle: () => wait(() => !tab().derived.leaderTurnActive, "leader idle"),
-    deltas: (start: number) => messages.slice(start).filter((m) => m.type === "chatDelta" && m.tabId === TAB).map((m) => m.text).join(""),
-    pending: () => tab().pendingApprovals as any[],
-    pidAlive: (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } },
-    // Waits until no fake CLI of this run is alive, found by command line: under load the start deadline can kill the fake before it logged "started".
-    noFakeCliAlive: async () => {
-      const end = Date.now() + NO_FAKE_CLI_ALIVE_MS;
-      let lastError: unknown;
-      let pids: number[] | undefined;
-      while (Date.now() < end) {
+    const cliLog = join(temp, "fake-cli.log");
+    const key = newAppKey();
+    // --report-on-fatalerror: a native crash (0xC0000409) leaves its report in the test's temp folder, where withServer reads it before the cleanup.
+    const child = spawn(process.execPath, ["--report-on-fatalerror", `--report-directory=${temp}`, "server/index.ts"], { cwd: resolve("."), windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, HOME: home, USERPROFILE: home, CC_TEST_FORCE_PACKAGED: "1", CC_DATA_DIR: data, CC_PORT: "0", CC_APP_KEY: key, CC_SKIP_DISCOVERY: "1", CC_SKIP_LEADER_CHECK: "1", CC_TEST_FAKE_CLI: "1", CC_TEST_FAKE_CLI_SCRIPT: script, CC_TEST_FAKE_LEADER_CLI: "1", FAKE_LEADER_LOG: cliLog, ...(options.tree ? { CC_TEST_TREE_FILE: join(temp, "tree.json") } : {}), ...options.env } });
+    attachCrashCatcher(child.pid, "any-cli");
+    // Test seam for the boot-failure cleanup: a kill that does not work, so the cleanup's own failure report can be seen.
+    if (options.killDoesNothing) child.kill = () => false;
+    const ipc: any[] = [], messages: any[] = []; let log = "";
+    // The server's own exit, recorded as it happens: a dead server must fail the test and say how it died.
+    let exit: { code: number | null; signal: string | null; at: string } | null = null;
+    child.on("exit", (code, signal) => { exit = { code, signal, at: new Date().toISOString() }; });
+    // A send on a channel that is closing (a server killed under the crash catcher takes a moment to be gone) reports EPIPE as an event; the exit says how it ended.
+    child.on("error", () => { /* the exit event and the log tail carry the facts */ });
+    // stdout/stderr can still deliver data after "exit"; "close" means every stdio stream is drained.
+    const closed = new Promise<void>((ok) => child.once("close", () => ok()));
+    child.on("message", (m) => ipc.push(m)); child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+    const wait = async <T>(fn: () => T, label: string, ms = KILL_TIMEOUT_MS + 5_000): Promise<NonNullable<T>> => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { const value = fn(); if (value) return value as NonNullable<T>; await sleep(10); }
+      assert.fail(`${label}: server log=${log.slice(-600)} last=${JSON.stringify(messages.filter((m) => m.type !== "state").slice(-6))} types=${messages.slice(-8).map((m) => m.type)}`);
+    };
+    // A boot that fails has returned no handle, so withServer cannot clean up after it: stop the socket and the child this boot started, wait for
+    // the child to be gone, and remove the temp folder before the failure is raised.
+    let opening: WebSocket | undefined;
+    const abandon = async (error: unknown): Promise<never> => {
+      opening?.terminate();
+      if (!exit) { try { child.kill(); } catch { /* already gone */ } await Promise.race([closed, sleep(5000)]); }
+      const stillRunning = child.exitCode === null && child.signalCode === null;
+      try { removeWithRetry(temp); } finally {
+        // The bounded wait above can end with the server still alive (the kill failed): that is a cleanup failure of its own, said out loud.
+        if (stillRunning) throw new Error(`cleanup failed: server ${child.pid} is still running after the kill and a 5000 ms wait; the boot failed first with: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
+      throw error;
+    };
+    const state = () => messages.filter((m) => m.type === "state").at(-1);
+    // The server binds an OS-assigned port and prints it. A start that fails has already been stopped by waitForServerStart (and said so if it could not be), so only the temp folder is left.
+    const port = await waitForServerStart(child, () => log).catch((error) => {
+      try { removeWithRetry(temp); } catch { /* the start failure is the one to report */ }
+      throw error;
+    });
+    opening = new WebSocket(keyedWsUrl(`ws://127.0.0.1:${port}`, key), { origin: `http://127.0.0.1:${port}` });
+    const socket: WebSocket = opening;
+    socket.on("message", (raw) => messages.push(JSON.parse(String(raw))));
+    await once(socket, "open").then(() => { socket.send(JSON.stringify({ type: "hello" })); return wait(state, "initial state"); }).catch(abandon);
+    const tab = () => state().projects[0].tabs[0];
+    // A seat's current assignment in the state the client receives (undefined while nothing is assigned).
+    const seat = (slot: string) => { const assignment = tab().fixedCrew?.preferences?.[slot]?.assignment; return assignment ? { slot, ...assignment } : undefined; };
+    let number = 0, asked = false;
+    const h = {
+      port, temp, work, child, messages, exit: () => exit, log: () => log, state, tab, seat, wait, ipc,
+      cliEntries: () => (existsSync(cliLog) ? readFileSync(cliLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []) as any[],
+      savedFixed: () => JSON.parse(readFileSync(join(data, "config", "workspaces.json"), "utf8")).projects[0].tabs[0].fixedCrew as { preferences: Record<string, { assignment: any; source: string }>; roleExtras: Record<string, string> },
+      savedSeat: (slot: string) => JSON.parse(readFileSync(join(data, "config", "workspaces.json"), "utf8")).projects[0].tabs[0].fixedCrew.preferences[slot].assignment as any,
+      send: (payload: any) => socket.send(JSON.stringify(payload)),
+      // The made-up processes the server's process list also shows, and which of them cannot be killed (Boot.tree).
+      // Written beside the file and renamed over it: the server reads it at every list and kill and must never see half of it.
+      setTree: (extra: Array<{ pid: number; ppid: number; created: number }>, failKill: number[]) => { writeFileSync(join(temp, "tree.json.tmp"), JSON.stringify({ extra, failKill })); renameSync(join(temp, "tree.json.tmp"), join(temp, "tree.json")); },
+      // Every pretended kill of a made-up process the server was asked for, in order.
+      treeKills: () => (existsSync(join(temp, "tree.json.kills")) ? readFileSync(join(temp, "tree.json.kills"), "utf8").split("\n").filter((line) => line.endsWith("}")).map((line) => JSON.parse(line)) : []) as Array<{ pid: number; ok: boolean; at: number }>,
+      action: async (payload: any) => {
+        const requestId = `anycli_${++number}`; socket.send(JSON.stringify({ ...payload, requestId }));
+        return await wait(() => messages.find((m) => m.requestId === requestId && (m.type === "error" || m.type === "actionResult" || m.type === "permissionModeChanged")), payload.type);
+      },
+      // A fixed-crew assignment or role-extra change: answered by an error frame or an actionResult, the saved choice is then in the state.
+      assign: (slot: string, assignment: object | null) => h.action(assignment === null ? { type: "clearCrewAssignment", tabId: TAB, slot } : { type: "setCrewAssignment", tabId: TAB, slot, assignment }),
+      roleExtra: (slot: string, text: string) => h.action({ type: "setCrewRoleExtra", tabId: TAB, slot, text }),
+      chat: (text: string) => { const start = messages.length; socket.send(JSON.stringify({ type: "chat", tabId: TAB, text })); return start; },
+      turnEnded: (start: number) => messages.slice(start).filter((m) => (m.type === "chatDone" || m.type === "chatError") && m.tabId === TAB),
+      idle: () => wait(() => !tab().derived.leaderTurnActive, "leader idle"),
+      deltas: (start: number) => messages.slice(start).filter((m) => m.type === "chatDelta" && m.tabId === TAB).map((m) => m.text).join(""),
+      pending: () => tab().pendingApprovals as any[],
+      pidAlive: (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } },
+      // Waits until no fake CLI of this run is alive, found by command line: under load the start deadline can kill the fake before it logged "started".
+      noFakeCliAlive: async () => {
+        const end = Date.now() + NO_FAKE_CLI_ALIVE_MS;
+        let lastError: unknown;
+        let pids: number[] | undefined;
+        while (Date.now() < end) {
+          try {
+            pids = fakeCliPids(temp, LIST_TIMEOUT_MS);
+            lastError = undefined;
+            if (pids.length === 0) return true;
+          } catch (error) { lastError = error; }
+          await sleep(Math.min(100, Math.max(0, end - Date.now())));
+        }
+        if (lastError) throw lastError;
+        assert.fail(`this run's fake CLI killed: still alive=${JSON.stringify(pids)}`);
+      },
+      refresh: async () => { const start = messages.length; socket.send(JSON.stringify({ type: "refreshSettings" })); await wait(() => messages.slice(start).some((m) => m.type === "settingsRefreshed"), "tools checked"); },
+      shutdownAsked: () => asked,
+      close: async () => {
         try {
-          pids = fakeCliPids(temp, LIST_TIMEOUT_MS);
-          lastError = undefined;
-          if (pids.length === 0) return true;
-        } catch (error) { lastError = error; }
-        await sleep(Math.min(100, Math.max(0, end - Date.now())));
-      }
-      if (lastError) throw lastError;
-      assert.fail(`this run's fake CLI killed: still alive=${JSON.stringify(pids)}`);
-    },
-    refresh: async () => { const start = messages.length; socket.send(JSON.stringify({ type: "refreshSettings" })); await wait(() => messages.slice(start).some((m) => m.type === "settingsRefreshed"), "tools checked"); },
-    shutdownAsked: () => asked,
-    close: async () => {
-      try {
-        socket.close();
-        // A server that is already gone has nobody to send "shutdown" to.
-        if (!exit && child.connected) {
-          const exited = new Promise<void>((ok) => child.once("exit", () => ok()));
-          asked = h.pidAlive(child.pid!); // a server already dead before we asked died on its own
-          try { child.send("shutdown"); } catch { /* channel closed under us: the exit below says why */ }
-          await Promise.race([exited, sleep(8000)]);
-        }
-        if (!exit) { asked ||= h.pidAlive(child.pid!); child.kill(); }
-        // A fake CLI the server did not stop is killed only if that pid is still the process that logged it (same creation time and
-        // a command line that names the fake), never by a bare number that may name one of the user's programs after a pid reuse.
-        const leftovers = h.cliEntries().filter((entry) => entry.started && typeof entry.startedAt === "number" && h.pidAlive(entry.pid));
-        if (leftovers.length) {
-          const list = await leaderCommon.listProcesses();
-          for (const entry of leftovers) {
-            const proc = list?.find((item: any) => item.pid === entry.pid);
-            if (isLoggedFakeCli(proc, entry.startedAt, temp)) { try { process.kill(entry.pid); } catch { /* gone */ } }
+          socket.close();
+          // A server that is already gone has nobody to send "shutdown" to.
+          if (!exit && child.connected) {
+            const exited = new Promise<void>((ok) => child.once("exit", () => ok()));
+            asked = h.pidAlive(child.pid!); // a server already dead before we asked died on its own
+            try { child.send("shutdown"); } catch { /* channel closed under us: the exit below says why */ }
+            await Promise.race([exited, sleep(8000)]);
           }
+          if (!exit) { asked ||= h.pidAlive(child.pid!); child.kill(); }
+          // A fake CLI the server did not stop is killed only if that pid is still the process that logged it (same creation time and
+          // a command line that names the fake), never by a bare number that may name one of the user's programs after a pid reuse.
+          const leftovers = h.cliEntries().filter((entry) => entry.started && typeof entry.startedAt === "number" && h.pidAlive(entry.pid));
+          if (leftovers.length) {
+            const list = await leaderCommon.listProcesses();
+            for (const entry of leftovers) {
+              const proc = list?.find((item: any) => item.pid === entry.pid);
+              if (isLoggedFakeCli(proc, entry.startedAt, temp)) { try { process.kill(entry.pid); } catch { /* gone */ } }
+            }
+          }
+        } finally {
+          h.crashReport = readCrashReport(temp);
+          removeWithRetry(temp);
         }
-      } finally {
-        h.crashReport = readCrashReport(temp);
-        removeWithRetry(temp);
-      }
-    },
-    // Bounded wait for the child's stdio to drain after it exited on its own.
-    drained: () => Promise.race([closed, sleep(2000)]),
-    crashReport: "",
-  };
-  return h;
+      },
+      // Bounded wait for the child's stdio to drain after it exited on its own.
+      drained: () => Promise.race([closed, sleep(2000)]),
+      crashReport: "",
+    };
+    return h;
+  } catch (error) {
+    removeWithRetry(temp);
+    throw error;
+  }
 }
 
 export type Harness = Awaited<ReturnType<typeof boot>>;
