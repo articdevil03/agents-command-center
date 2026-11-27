@@ -6,7 +6,9 @@ import { installMemory, openMemory, typeInto, text } from "./memory-page-helpers
 
 // Fix round 15. A1: the empty-state sentence never names a control that is not there. A2: the pending-copies sentence names only the controls that are there.
 const EMPTY = "Notes here are read by your Leader and crew before they work; add one with the button below, or ask the Leader in chat to remember something.";
-const EMPTY_REMOVED = "Notes here are read by your Leader and crew before they work; ask the Leader in chat to remember something.";
+const EMPTY_REMOVED = "No notes are kept for this removed tab. Notes kept for a removed tab can be read, deleted or exported here.";
+const INTRO_REMOVED = "This tab was removed. Its kept notes can be read, deleted or exported here.";
+const CHAT_LINE = "The Leader can also propose a change in chat. You see the whole change and press Allow or Deny. Nothing changes without your answer.";
 const BOTH = "Retry tries again. Resolve stops tracking a copy and leaves its file as it is.";
 const RESOLVE_ONLY = "Resolve stops tracking a copy and leaves its file as it is.";
 const PENDING = [{ id: "p1", kind: "vault", action: "write", path: "C:\\vault\\x.md", expectHash: null, reason: "The vault folder is read only", at: "2026-11-26T08:00:00.000Z" }];
@@ -39,6 +41,26 @@ test("MM fix17 A1b: a removed tab has no add button, so its empty sentence does 
     await waitFor("document.querySelector('#s-memory [data-mm=pick]').value==='old-tab'&&document.querySelector('#s-memory [data-mm=add]')===null&&document.querySelector('#s-memory [data-mm-empty]')!==null", "FOUND the removed tab shown (no add button)");
     assert.equal(await text(ev, EMPTY_SEL), EMPTY_REMOVED);
     assert.equal(await ev("document.querySelectorAll('#s-memory [data-mm=\"add\"]').length"), 0, "no add button on a removed tab");
+  });
+});
+
+test("MM af F18: a removed tab's whole section matches its read, delete and export access; a live tab keeps its chat guidance", async () => {
+  await withPage(async ({ ev, waitFor, fixed }) => {
+    await installMemory(ev, [{ tabId: fixed.id, tabName: "Development" }, { tabId: "old-tab", removed: true, notes: [] }]);
+    await openMemory(ev, waitFor, "[data-mm-empty]");
+    const intro = () => text(ev, "#s-memory .mm-intro"), chat = () => ev("document.querySelector('#s-memory .mm-chat')?.textContent ?? null");
+    assert.ok(String(await intro()).includes("ask the Leader in chat"), "a live tab keeps the add and chat guidance");
+    assert.equal(await chat(), CHAT_LINE, "a live tab keeps the chat footer");
+    await pickRemoved(ev);
+    await waitFor("document.querySelector('#s-memory [data-mm=pick]').value==='old-tab'&&document.querySelector('#s-memory [data-mm-removed]')!==null", "FOUND the removed tab shown");
+    assert.equal(await intro(), INTRO_REMOVED, "the intro names only read, delete and export");
+    assert.equal(await chat(), null, "no chat footer on a removed tab");
+    assert.equal(await text(ev, "#s-memory [data-mm-empty]"), EMPTY_REMOVED);
+    assert.equal(await text(ev, "#s-memory [data-mm-removed]"), "This tab was removed. Its notes can only be read, deleted or exported.");
+    const section = String(await ev("document.querySelector('#s-memory').textContent"));
+    assert.ok(section.includes("Export this tab"), "the section is the removed tab's (the export control is there)");
+    for (const word of [/\bchat\b/i, /\badd\b/i, /\bedit\b/i, /\bLeader\b/]) assert.doesNotMatch(section, word, `the removed tab's section never says ${word}`);
+    assert.equal(await ev("document.querySelectorAll('#s-memory [data-mm=\"add\"],#s-memory [data-mm=\"edit\"]').length"), 0);
   });
 });
 

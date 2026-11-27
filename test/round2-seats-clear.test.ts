@@ -176,7 +176,7 @@ test("chat, clear, and transcript revisions stay scoped to their tab", async () 
   assert.match(server.chats.at(-1).text, /This tab has no saved handover to read/);
 });
 
-test("Clear Undo restores the exact transcript and revisions and stops a fresh leader", async () => {
+test("Clear Undo of an unchanged clear restores the exact transcript and revisions (and a Leader session still running is stopped)", async () => {
   const workspaces = tempWorkspaceFolders("fixed");
   const server = await loadFixed({ skipHealth: true, writeHandover: true, workspaces }), ws = connect(server);
   ws.message({ type: "chat", tabId: "alpha-dev", text: "old work" });
@@ -190,10 +190,7 @@ test("Clear Undo restores the exact transcript and revisions and stops a fresh l
   assert.equal(before.savedRevision, before.revision);
 
   ws.message({ type: "clear", tabId: "alpha-dev" });
-  ws.message({ type: "chat", tabId: "alpha-dev", text: "fresh work" });
-  await tick();
-  assert.equal(server.leaderCreates.length, 2, "Clear's first new chat creates a fresh leader");
-  assert.equal(server.leaders.has("alpha-dev"), true);
+  assert.equal(new ChatStore(path.join(server.testRoot, "chats")).snapshot("alpha-dev").revision, before.revision + 1, "Clear is exactly one revision");
   ws.message({ type: "undoClear", tabId: "alpha-dev" });
 
   const restored = new ChatStore(path.join(server.testRoot, "chats")).snapshot("alpha-dev");
@@ -203,8 +200,7 @@ test("Clear Undo restores the exact transcript and revisions and stops a fresh l
   assert.deepEqual(ws.messages.findLast((message: any) => message.type === "chatRestored"), {
     type: "chatRestored", tabId: "alpha-dev", ...before,
   });
-  assert.equal(server.leaders.has("alpha-dev"), false, "Undo discards the fresh leader session");
-  assert.equal(server.leaderHandles[1].stopCalls, 1);
+  assert.equal(server.leaders.has("alpha-dev"), false, "no Leader session survives the Undo");
   assert.equal(server.pendingHandoverReads.has("alpha-dev"), true);
   assert.equal(server.pendingClearUndos.has("alpha-dev"), false);
 });

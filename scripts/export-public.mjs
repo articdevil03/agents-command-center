@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PATTERN_FILE_NAME, loadPatterns, scanFiles, packagedFiles } from "./export-public/scan.mjs";
+import { PATTERN_FILE_NAME, loadPatterns, scanFiles, packagedFiles, safeName } from "./export-public/scan.mjs";
 
 const AUTHOR = "Agents Command Center contributors";
 const EMAIL = "noreply@users.noreply.github.com";
@@ -33,18 +33,23 @@ if ((workingTree && packaged) || positional.length !== 1 || args.some((arg) => a
 const sourceRoot = resolve(process.env.CC_EXPORT_SOURCE ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
 const patternFile = resolve(process.env.CC_EXPORT_PATTERNS ?? join(sourceRoot, PATTERN_FILE_NAME));
 const target = resolve(positional[0]);
-if (process.env.CC_EXPORT_REVIEWED !== undefined && !existsSync(process.env.CC_EXPORT_REVIEWED)) fail(2, `CC_EXPORT_REVIEWED file is missing: ${process.env.CC_EXPORT_REVIEWED}`);
+if (process.env.CC_EXPORT_REVIEWED !== undefined && !existsSync(process.env.CC_EXPORT_REVIEWED)) fail(2, "CC_EXPORT_REVIEWED file is missing");
 
-const git = (cwd, gitArgs, options = {}) => execFileSync("git", gitArgs, { cwd, maxBuffer: 1 << 30, windowsHide: true, ...options });
+const git = (cwd, gitArgs, options = {}) => execFileSync("git", gitArgs, { cwd, maxBuffer: 1 << 30, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...options });
 const list = (gitArgs) => git(sourceRoot, gitArgs).toString("utf8").split("\0").filter(Boolean);
 
 // ---- the word list: never exports unscanned ----
-let patterns;
+let patterns = [];
+// A raw error text (a filesystem or Git failure) can name a private file, so only its code and a safe label are printed, never the message.
+const unexpected = (error) => `export stopped: unexpected ${error?.code ?? error?.name ?? "error"}${error?.path ? ` on ${safeName(String(error.path), 0, patterns, "path")}` : ""} (details withheld, a raw message can name a private file)`;
+process.on("uncaughtException", (error) => fail(error?.exitCode ?? 2, error?.exitCode ? error.message : unexpected(error)));
 try { patterns = loadPatterns(patternFile); }
-catch (error) { fail(error.exitCode ?? 2, error.message); }
+catch (error) { const refusal = error?.exitCode; fail(refusal ?? 2, refusal ? error.message : unexpected(error)); }
+// The full label rule (private words plus the built-in address and profile-path checks), like every other printed path.
+const shownTarget = safeName(target, 0, patterns, "target folder");
 if (packaged) {
   try {
-    const payload = packagedFiles(target);
+    const payload = packagedFiles(target, patterns);
     const hits = scanFiles(payload, patterns, { packaged: true, reviewedFile: process.env.CC_EXPORT_REVIEWED });
     const modules = payload.filter((file) => file.path.startsWith("node_modules/"));
     const bytes = (files) => files.reduce((n, file) => n + file.bytes.length, 0);
@@ -52,7 +57,7 @@ if (packaged) {
     if (hits.size) { console.error([...hits].join("\n")); fail(1, `packaged scan stopped: ${hits.size} hit(s); nothing was written`); }
     console.log("packaged scan clean: 0 hits");
     process.exit(0);
-  } catch (error) { fail(error.exitCode ?? 2, error.message); }
+  } catch (error) { fail(error.exitCode ?? 2, error.exitCode ? error.message : unexpected(error)); }
 }
 
 // ---- the target: new or empty, outside the repo, not a link ----
@@ -60,11 +65,11 @@ function existingAncestor(path) { let dir = path; while (!existsSync(dir)) dir =
 {
   const resolved = join(realpathSync(existingAncestor(target)), relative(existingAncestor(target), target));
   const inside = relative(realpathSync(sourceRoot), resolved);
-  if (inside === "" || (inside.split(/[\\/]/)[0] !== ".." && !isAbsolute(inside))) fail(2, `refusing to export: ${target} is inside the repo`);
+  if (inside === "" || (inside.split(/[\\/]/)[0] !== ".." && !isAbsolute(inside))) fail(2, `refusing to export: ${shownTarget} is inside the repo`);
   if (existsSync(target)) {
-    if (lstatSync(target).isSymbolicLink()) fail(2, `refusing to export: ${target} is a link`);
-    if (!lstatSync(target).isDirectory()) fail(2, `refusing to export: ${target} is not a folder`);
-    if (readdirSync(target).length > 0) fail(2, `refusing to export: ${target} is not empty`);
+    if (lstatSync(target).isSymbolicLink()) fail(2, `refusing to export: ${shownTarget} is a link`);
+    if (!lstatSync(target).isDirectory()) fail(2, `refusing to export: ${shownTarget} is not a folder`);
+    if (readdirSync(target).length > 0) fail(2, `refusing to export: ${shownTarget} is not empty`);
   }
 }
 
@@ -76,14 +81,14 @@ if (workingTree) {
   for (const path of new Set(list(["ls-files", "-z", "-c", "-o", "--exclude-standard"]))) {
     const full = join(sourceRoot, path);
     if (excluded(path) || ignored.has(path) || !existsSync(full)) continue;
-    if (lstatSync(full).isSymbolicLink()) fail(2, `refusing to export: ${path} is a link`);
+    if (lstatSync(full).isSymbolicLink()) fail(2, `refusing to export: ${safeName(path, files.length, patterns)} is a link`);
     files.push({ path, bytes: readFileSync(full) });
   }
 } else {
   for (const entry of list(["ls-tree", "-r", "-z", "HEAD"])) {
     const [meta, path] = entry.split("\t");
     if (excluded(path) || ignored.has(path)) continue;
-    if (!meta.startsWith("100")) fail(2, `refusing to export: ${path} is not a plain file (${meta.split(" ")[0]})`);
+    if (!meta.startsWith("100")) fail(2, `refusing to export: ${safeName(path, files.length, patterns)} is not a plain file (${meta.split(" ")[0]})`);
     files.push({ path, bytes: git(sourceRoot, ["show", `HEAD:${path}`]) });
   }
 }
@@ -103,7 +108,7 @@ for (const { path, bytes } of files) {
 }
 mkdirSync(target, { recursive: true });
 if (workingTree) {
-  console.log(`working-tree scan clean: 0 hits, ${files.length} files copied to ${target} (no git run)`);
+  console.log(`working-tree scan clean: 0 hits, ${files.length} files copied to ${shownTarget} (no git run)`);
   process.exit(0);
 }
 
@@ -115,4 +120,4 @@ run(["add", "-A", "-f"]);
 run(["commit", "-q", "-m", "Initial public release"]);
 const tracked = run(["ls-files", "-z"]).toString("utf8").split("\0").filter(Boolean).length;
 if (tracked !== files.length) fail(1, `export stopped: the new repo holds ${tracked} files but ${files.length} were copied`);
-console.log(`exported ${tracked} files, commit ${run(["rev-parse", "HEAD"]).toString("utf8").trim()}, in ${target}`);
+console.log(`exported ${tracked} files, commit ${run(["rev-parse", "HEAD"]).toString("utf8").trim()}, in ${shownTarget}`);

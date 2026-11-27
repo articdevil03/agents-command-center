@@ -9,8 +9,8 @@
   // Settings cannot be open under the popover (opening it closes Settings), and Settings reads the pref when it opens.
   function toggleSound() {
     const next = !pref("bellEnabled", false);
-    if (send({ type: "updateClientPref", key: "bellEnabled", value: next })) { clientPrefOverrides.set("bellEnabled", next); if (next) playCompletionSound(); }
-    renderSoundButton();
+    if (saveClientPref("bellEnabled", next) && next && pref("bellEnabled", false) === true) playCompletionSound();
+    renderSoundButton(); paintSettingSwitches();
   }
   // Saved once, when the slider is let go (or per arrow key), never on every pixel of a drag.
   function saveSoundVolume() {

@@ -171,7 +171,7 @@ if (process.env.CC_FCX_GIT_BOUNDARY === "1") {
       unlinkSync(release); delete settings.removeOwnerRelease;
       writeFileSync(settingsPath, JSON.stringify(settings));
     }
-    if (args[0] === "rev-parse") return args[1] === "--is-inside-work-tree" ? "true" : String.fromCharCode(97 + commits).repeat(40);
+    if (args[0] === "rev-parse") return args[1] === "--is-inside-work-tree" ? "true" : args[1] === "--show-prefix" ? "" : String.fromCharCode(97 + commits).repeat(40);
     if (args[0] === "symbolic-ref") return "refs/heads/main\n";
     if (args[0] === "remote") return args[1] === "get-url" ? "https://example.invalid/repo\n" : "origin\n";
     if (args[0] === "for-each-ref") return args[1].includes("remotename") ? "origin\0refs/heads/main\n" : "refs/remotes/origin/main\n";

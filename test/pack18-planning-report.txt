@@ -41,7 +41,7 @@ plan.shipping[]: string enum ["commit","push","publish"]
 plan.reviewReason: string, non-blank, at most 8192 characters; no controls U+0000..0008, U+000B..000C, U+000E..001F or U+007F
 plan.blocks[].id: unique across blocks. plan.risk.paths and plan.blocks[].paths: each reference must be declared in plan.paths, plan.consumers or plan.sharedInputs.
 plan.integration: must be true when sharedInputs or consumers are declared
-plan.integration: must be true when blocks own overlapping paths
+plan.integration: must be true when blocks own overlapping paths (equal or one inside the other, case-insensitive)
 plan.integration: must be true for more than five distinct owned paths (plan.paths)
 plan.risk.level: small cannot declare sharedInputs or consumers; reassess as standard, high or unknown
 Explain each flag in flagReasons, including false flags. Checks are ID-shaped names, not shell commands. Checks are runnable verification checks that run BEFORE review, such as tests, syntax, line cap or a browser check. Reviews and the final review are NOT checks; review policy and the review gate control them. Never list a review in checks. Admission supports commit and push only; publish is readable only for historical plans.

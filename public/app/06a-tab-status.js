@@ -21,7 +21,12 @@
     if (connState === "off") return { tone: "off", text: "Not connected", sub: keyRefused ? $("conn").querySelector("[data-key-refused]")?.textContent ?? "Reopen the current local launch link." : "Reconnecting. What you change now is not sent" };
     const also = tab.pendingApprovals?.length ? "Also waiting on your answer" : meanwhile;
     const uncertain = tabUncertain(tab);
-    if (uncertain.length) return { tone: "bad", text: `${seatNameOfKey(uncertain[0].seatKey ?? uncertain[0].seatId)} may still be running: the stop was not confirmed`, sub: "Needs you has Try again and Release" };
+    if (uncertain.length) {
+      // Said from the cards Needs you really draws: a stop that is also a recovery run is the recovery card, any other is the Try again / Release card.
+      const cards = uncertain.filter((row) => !recoveryCovers(tab, row.runId)), recovery = uncertain.length - cards.length;
+      const sub = recovery === 0 ? `Needs you has ${uncertainActionsLine(cards)}` : cards.length === 0 ? "Open Needs you to check recovery" : `Needs you has ${uncertainActionsLine(cards)}, and recovery to check`;
+      return { tone: "bad", text: `${seatNameOfKey(uncertain[0].seatKey ?? uncertain[0].seatId)} may still be running: the stop was not confirmed`, sub };
+    }
     const failed = unseenFailedRuns(tab)[0];
     if (failed) return { tone: "bad", text: `${failed.seatName}'s run failed: ${mdPlain(failed.label)}`, sub: also };
     const stalled = (tab.runs ?? []).find((run) => run.status === "working" && run.stalled);

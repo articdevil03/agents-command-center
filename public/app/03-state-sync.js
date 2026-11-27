@@ -68,7 +68,7 @@
     const exited = track.runIds.size - remaining.length;
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     if (!track.runIds.size) return;
-    if (unconfirmed.length) showToast(`Stop all: ${plural(exited, "run")} exited, ${unconfirmed.length} not confirmed and may still be running. Needs you has Try again and Release`);
+    if (unconfirmed.length) showToast(`Stop all: ${plural(exited, "run")} exited, ${unconfirmed.length} not confirmed and may still be running. Open Needs you to check recovery`);
     else showToast(`Stop sent: all ${plural(exited, "run")} exited. Leaders were told to stop`);
     for (const tabId of track.tabIds) recordActivity(unconfirmed.length ? `Stop all: ${plural(exited, "run")} exited, ${unconfirmed.length} not confirmed` : "Stop all: every run exited", unconfirmed.length ? "failed" : "stopped", tabId);
   }

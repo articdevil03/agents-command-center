@@ -51,7 +51,7 @@
   // Open or closed is the server's client pref (detailsOpen): a new window on a new port keeps it. Nothing changes when it could not be sent.
   function setSideOpen(open) {
     if (!saveClientPref("detailsOpen", open)) return;
-    sideOpen = open;
+    sideOpen = pref("detailsOpen", false) === true; // a refusal that came inside the send has already put it back
     renderSide();
   }
   function sideWidth() { return Math.max(280, Math.min(560, Math.round(sideWidthDraft ?? Number(pref("rightPanelWidth", 320)) ?? 320))); }
@@ -64,20 +64,29 @@
     const value = Math.max(280, Math.min(560, Math.round(width)));
     sideWidthDraft = null;
     if (value === Number(pref("rightPanelWidth", 320))) { applySideWidth(); return; }
-    if (send({ type: "updateClientPref", key: "rightPanelWidth", value })) clientPrefOverrides.set("rightPanelWidth", value);
+    saveClientPref("rightPanelWidth", value);
     applySideWidth();
   }
 
   // ---------- Needs you ----------
+  // The one test for a recovery card: attention() draws it from this, and every sentence that sends the user to Needs you asks recoveryCovers().
+  function recoveryNeedsYou(run) { return Boolean((run.stuck || run.ownerReleased) && !run.processEnded && !run.receiptExists); }
+  // The one test for "this stop card has Try again": the card draws the button from it and the status line says what Needs you has from it.
+  function uncertainCanRetry(row) { return Boolean(row.runId); }
+  function uncertainActionsLine(rows) {
+    const retry = rows.filter(uncertainCanRetry).length;
+    return retry === rows.length ? "Try again and Release" : retry === 0 ? "Release" : "Release, and Try again where the run is known";
+  }
+  function recoveryCovers(tab, runId) { return (tab.recoveryRuns ?? []).some((run) => run.runId === runId && recoveryNeedsYou(run)); }
   function attention(tab) {
     const items = [];
     for (const approval of tab.pendingApprovals ?? []) items.push({ type: "toolApproval", tab, approval });
     for (const request of serverState?.requests ?? []) if (request.status === "pending" && request.toTabId === tab.id) items.push({ type: "request", tab, request });
     for (const run of unseenFailedRuns(tab)) items.push({ type: "failed", tab, run, bad: true });
     for (const run of (tab.runs ?? []).filter((item) => item.status === "working" && item.stalled)) items.push({ type: "stalled", tab, run, bad: true });
-    for (const run of tab.recoveryRuns ?? []) if ((run.stuck || run.ownerReleased) && !run.processEnded && !run.receiptExists) items.push({ type: "recovery", tab, run, bad: true });
+    for (const run of tab.recoveryRuns ?? []) if (recoveryNeedsYou(run)) items.push({ type: "recovery", tab, run, bad: true });
     const safety = serverState?.launchSafety ?? {};
-    for (const row of safety.uncertain ?? []) if (tabIdOfKey(row.seatKey ?? row.seatId) === tab.id && !items.some((item) => item.type === "recovery" && item.run.runId === row.runId)) items.push({ type: "uncertain", tab, row, bad: true });
+    for (const row of safety.uncertain ?? []) if (tabIdOfKey(row.seatKey ?? row.seatId) === tab.id && !recoveryCovers(tab, row.runId)) items.push({ type: "uncertain", tab, row, bad: true });
     for (const row of safety.blocked ?? []) { const key = typeof row === "string" ? row : row?.seatKey ?? row?.seatId; if (tabIdOfKey(key) === tab.id) items.push({ type: "blocked", tab, key }); }
     for (const row of safety.notices ?? []) if (row.pending && tabIdOfKey(row.seatKey ?? row.seatId) === tab.id) items.push({ type: "notice", tab, row });
     const save = saveStates.get(tab.id);
@@ -138,7 +147,7 @@
       const key = item.row.seatKey ?? item.row.seatId ?? "unknown seat", runId = item.row.runId, owner = seatOfKey(key);
       const run = owner.tab?.runs?.find((candidate) => candidate.runId === runId);
       const sameSeat = uncertainRows().filter((row) => (row.seatKey ?? row.seatId) === key).length;
-      return `<div class="ncard bad">${whereLine(item, key)}<b>Stop not confirmed · ${esc(safetyPosition(key))}</b><p>${esc(safetyPosition(key))} may still be running and editing files${run ? ` (${plainMd(run.label)})` : ""}. Process PID ${esc(item.row.pid ?? "unknown")}. Try to stop it again, or release it if you are sure.</p>${readOnlyWarning(owner.seat)}${runId ? `<div class="acts"><button type="button" class="btn sm" data-retry-kill="${esc(runId)}">Try to stop again</button></div>` : ""}<div class="acts">${phraseInput("data-confirm-release", runId ?? key, `Confirm release for ${safetyPosition(key)}`, STOP_CONFIRM)}<button type="button" class="btn sm danger" data-release="${esc(runId ?? "")}" data-release-seat="${esc(key)}"${phraseGate("data-confirm-release", runId ?? key, STOP_CONFIRM)}>Release</button>${sameSeat > 1 && runId ? `<button type="button" class="btn sm danger" data-release-all="${esc(key)}" data-release-ref="${esc(runId)}"${phraseGate("data-confirm-release", runId, STOP_CONFIRM)}>Release all ${sameSeat} for ${esc(owner.seat?.name ?? "this seat")}</button>` : ""}</div></div>`;
+      return `<div class="ncard bad">${whereLine(item, key)}<b>Stop not confirmed · ${esc(safetyPosition(key))}</b><p>${esc(safetyPosition(key))} may still be running and editing files${run ? ` (${plainMd(run.label)})` : ""}. Process PID ${esc(item.row.pid ?? "unknown")}. ${runId ? "Try to stop it again, or release it" : "Release it"} if you are sure.</p>${readOnlyWarning(owner.seat)}${uncertainCanRetry(item.row) ? `<div class="acts"><button type="button" class="btn sm" data-retry-kill="${esc(runId)}">Try to stop again</button></div>` : ""}<div class="acts">${phraseInput("data-confirm-release", runId ?? key, `Confirm release for ${safetyPosition(key)}`, STOP_CONFIRM)}<button type="button" class="btn sm danger" data-release="${esc(runId ?? "")}" data-release-seat="${esc(key)}"${phraseGate("data-confirm-release", runId ?? key, STOP_CONFIRM)}>Release</button>${sameSeat > 1 && runId ? `<button type="button" class="btn sm danger" data-release-all="${esc(key)}" data-release-ref="${esc(runId)}"${phraseGate("data-confirm-release", runId, STOP_CONFIRM)}>Release all ${sameSeat} for ${esc(owner.seat?.name ?? "this seat")}</button>` : ""}</div></div>`;
     }
     if (item.type === "blocked") {
       const owner = seatOfKey(item.key);

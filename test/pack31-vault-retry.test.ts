@@ -15,7 +15,7 @@ function context() {
   const state: Record<string, any> = {
     tabLocation: () => ({ tab: { folder: "fake" } }), onSave() {}, saveReceipts: new Map(),
     broadcast() {}, stateMessage: () => ({}), stopLeaderSession() {},
-    chatStore: { setAsideIfUnreadable() {}, snapshot: () => ({}), clear: () => ({}), restore: () => ({}), forget() {} },
+    chatStore: { setAsideIfUnreadable() {}, snapshot: () => ({ revision: 0 }), counters: () => ({ revision: 1 }), clear: () => ({}), restore: () => ({}), forget() {} },
     CLEAR_UNDO_MS: 1000, setTimeout: () => 1, clearTimeout() {},
   };
   for (const name of ["vaultSaveRetries", "pendingClearUndos", "chatClearGenerations", "changesByTab", "notesByTab", "changeGeneration", "tabs"]) state[name] = new Map();

@@ -42,7 +42,7 @@ export const { parseServerPort, sanitizeWindowBounds, readWindowBounds, writeWin
 
 // Execute the production wiring with event/IO dependencies, no DOM or Electron runner.
 export let keyCount = 0;
-export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReadyFile, smokeStopFile, smokeDataDir, inheritedDiscoverySkip = false, noticeTesting = false, lifecycle = false, noticeFault = "", pendingNoticeLoad = false } = {}) {
+export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReadyFile, smokeStopFile, smokeDataDir, inheritedDiscoverySkip = false, noticeTesting = false, lifecycle = false, noticeFault = "", pendingNoticeLoad = false, pendingMessageBox = false, openExternal }: { [key: string]: any } = {}) {
   const timers = new Map();
   const intervals = new Map();
   const files = new Map();
@@ -93,6 +93,7 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
   // keyCount is module-level so separate harnesses (separate server starts) get different keys
   const dialogCalls = [], parents = [], messageBoxes = [];
   let messageChoice = 0;
+  const messageResolvers: Array<(value: { response: number }) => void> = [];
   let folderDialogResult = { canceled: false, filePaths: ["C:/Chosen"] };
   const env = { CC_TEST_FORCE_PACKAGED: "1", NODE_TEST_CONTEXT: "child-v8" };
   if (noticeTesting) delete env.NODE_TEST_CONTEXT;
@@ -166,13 +167,17 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
     ";({ startServer, stopServer, MIN_WIDTH, MIN_HEIGHT, wireNavigationPolicy, getProcess: () => serverProcess })", {
     app, console: { error() {} }, BrowserWindow: BrowserWindowMock,
     Menu: { setApplicationMenu: (menu) => menus.push(menu), buildFromTemplate: (template) => template },
-    screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] }, shell: { openExternal: (url) => external.push(url) },
+    screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] }, shell: { openExternal: openExternal ? (url) => { external.push(url); return openExternal(url); } : (url) => external.push(url) },
     ipcMain: { handle: (channel, handler) => ipcHandlers.set(channel, handler) },
     session: { defaultSession: { setPermissionRequestHandler: (fn) => { permissionHandlers.request = fn; }, setPermissionCheckHandler: (fn) => { permissionHandlers.check = fn; } } },
     randomBytes: (size) => ({ toString: (encoding) => (assert.equal(size, 32) ?? assert.equal(encoding, "hex") ?? String(++keyCount).padStart(2, "0").repeat(32)) }),
     dialog: {
       showOpenDialog: async (parent, options) => { dialogCalls.push(options); parents.push(parent); return folderDialogResult; },
-      showMessageBox: async (parent, options) => { messageBoxes.push({ parent, options }); return { response: messageChoice }; },
+      // showMessageBox(parent, options) or, with no parent window, showMessageBox(options). A pending box waits for answerMessageBox.
+      showMessageBox: async (first, second) => {
+        messageBoxes.push({ parent: second === undefined ? undefined : first, options: second ?? first });
+        return pendingMessageBox ? new Promise((resolve) => { messageResolvers.push(resolve); }) : { response: messageChoice };
+      },
     },
     pathToFileURL, URL,
     join: (...parts) => parts.join("/"), readFileSync: () => JSON.stringify(savedBounds),
@@ -192,13 +197,13 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
   });
   return { ...api, app, proc, killer, spawns, sent, timers, intervals, files, userDataPaths, external, win, loaded, windowOptions, order, ipcHandlers, permissionHandlers, dialogCalls, parents, messageBoxes, relaunches, env, menus, toPage, notices, quitEvents, noticeAttempts: () => noticeAttempts,
     ready: () => ready().catch(startupFailure), quits: () => quits, popup: (url) => popup({ url }),
-    setMinimized: (value) => { minimized = value; }, setMaximized: (value) => { maximized = value; }, setMessageChoice: (value) => { messageChoice = value; }, setFolderDialogResult: (value) => { folderDialogResult = value; } };
+    setMinimized: (value) => { minimized = value; }, setMaximized: (value) => { maximized = value; }, setMessageChoice: (value) => { messageChoice = value; }, answerMessageBox: (response) => messageResolvers.shift()?.({ response }), setFolderDialogResult: (value) => { folderDialogResult = value; } };
 }
 
 // Closing the app while a tab is still working asks first. The page answers "close" (nothing working, or Close anyway), "hold" (its
 // warning is showing) or "keep" (Keep open); only "close", or no answer within 2 s, closes, and always through the normal close path.
-export async function readyShell() {
-  const h = shellHarness();
+export async function readyShell(options: { [key: string]: any } = {}) {
+  const h = shellHarness({}, options);
   const ready = h.ready();
   await Promise.resolve();
   h.proc.stdout.emit("data", Buffer.from("Command Center running at http://127.0.0.1:51234\n"));

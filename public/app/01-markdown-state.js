@@ -221,6 +221,7 @@
   }
   function settingsActionId(key) { return pendingSettingsActions.get(key) ?? settingsActionResults.get(key)?.requestId; }
   let clientPrefOverrides = new Map();
+  let prefRequests = new Map(); // key -> the newest unanswered write { requestId, value, previous, failed }: what a refusal is matched against
   let streamingByTab = new Map();
   const interruptedReplies = new Map(); // Unsaved text from an errored turn, retained until a snapshot confirms it.
   const outputByRun = new Map(); // runId -> the tail of a live run's output, capped like the server's; the server's state output is its base
@@ -293,13 +294,46 @@
   }
   // The window opens on a new random port every launch, so localStorage would be empty each time: the theme, picture, dismissed runs and
   // the layout (crew rail and Details open or closed) live in the server's client prefs.
+  // Every control that saves a preference goes through here. The choice and this key's newest request id are installed BEFORE the send, so a server
+  // that answers inside it (an echo, or a refusal) is matched; an unsent choice is taken back at once.
   function saveClientPref(key, value) {
-    // The choice is shown before the send, so a state that answers inside it (a local server echo) is compared against it, not before it.
-    const had = clientPrefOverrides.has(key), before = clientPrefOverrides.get(key);
-    clientPrefOverrides.set(key, value);
-    const sent = send({ type: "updateClientPref", key, value });
-    if (!sent) { if (had) clientPrefOverrides.set(key, before); else clientPrefOverrides.delete(key); }
-    return sent;
+    const record = { requestId: newRequestId(), value, previous: prefRequests.get(key) ?? null, failed: false };
+    clientPrefOverrides.set(key, value); prefRequests.set(key, record);
+    const sent = send({ type: "updateClientPref", key, value, requestId: record.requestId });
+    return sent || (undoPrefRequest(key, record), false);
+  }
+  // Only the key's newest request rolls it back, to an older write still pending or else to the server's value; an older one refused late is only marked.
+  function undoPrefRequest(key, record) {
+    record.failed = true;
+    if (prefRequests.get(key) !== record) return false;
+    let back = record.previous; while (back?.failed || back?.settled) back = back.previous;
+    if (back) { prefRequests.set(key, back); clientPrefOverrides.set(key, back.value); } else { prefRequests.delete(key); clientPrefOverrides.delete(key); }
+    return true;
+  }
+  // The server refused a write (message { type: "error", requestId }): true when it was one of ours that still counts.
+  function refusePrefRequest(message) {
+    if (typeof message.requestId !== "string") return false;
+    for (const [key, newest] of prefRequests) for (let record = newest; record; record = record.previous) {
+      if (record.requestId === message.requestId) return record.failed ? false : undoPrefRequest(key, record);
+    }
+    return false;
+  }
+  // A state carrying the chosen value confirms it. A different value leaves the choice pending, but an OLDER request it does carry is confirmed too:
+  // it and everything before it is settled, so a later refusal never restores it as pending.
+  function settlePrefOverrides(actualPrefs) {
+    for (const [key, value] of clientPrefOverrides) {
+      const same = (v) => JSON.stringify(v) === JSON.stringify(actualPrefs?.[key]);
+      if (same(value)) { clientPrefOverrides.delete(key); prefRequests.delete(key); continue; }
+      let hit = prefRequests.get(key); while (hit && (hit.failed || !same(hit.value))) hit = hit.previous;
+      for (; hit; hit = hit.previous) hit.settled = true;
+    }
+  }
+  function paintSettingSwitches() {
+    $("setBody")?.querySelectorAll("[data-setting]").forEach((button) => button.setAttribute("aria-checked", String(settingValue(button.dataset.setting))));
+  }
+  // After a refusal every control that shows a preference is drawn again from the value now in force.
+  function repaintPrefControls() {
+    applyServerLooks(); paintSettingSwitches(); renderSoundButton(); applySideWidth(); renderAll();
   }
   function saveMe() { saveClientPref("avatar", me.av); }
   // Only runs that still exist can come back as a failure card, so a dismissal for a run the server no longer lists is dropped
@@ -328,7 +362,7 @@
     $$("[data-theme-toggle]").forEach((button) => button.setAttribute("aria-checked", String(button.dataset.themeToggle === (light ? "light" : "dark"))));
     fixRadios($("themeTg"));
   }
-  function setTheme(theme) { activeTheme = theme; saveClientPref("theme", theme); applyTheme(activeTheme); }
+  function setTheme(theme) { const sent = saveClientPref("theme", theme); applyTheme(sent ? pref("theme", theme) : theme); }
   // The dark pop-up sits 12px above the message box (or the approval panel over it), centred on it; with no composer on screen CSS keeps its old place.
   function placeToast() {
     const el = $("toast"), anchor = $("approvalPanel").hidden ? $("cbox") : $("approvalPanel"), box = anchor.getBoundingClientRect?.();

@@ -67,7 +67,8 @@ export function fingerprint(root: string, plan: Plan): Revision {
   if (coverage.some((name) => name.split("/").some((part) => part.toLowerCase() === ".command-center-scratch"))) throw new Error("Managed scratch is outside plan ownership and revision coverage.");
   for (const name of coverage) { path(name); check(join(base, ...name.split("/"))); visit(name); }
   // Complete metadata preflight precedes ALL content reads, including for overlapping coverage.
-  const files: Record<string, string> = {};
+  // No prototype: a real file named __proto__ or constructor must be an own key, never the object's own plumbing.
+  const files: Record<string, string> = Object.create(null);
   const buffer = Buffer.allocUnsafe(64 * 1024);
   for (const [name, info] of [...entries].sort(([a], [b]) => a.localeCompare(b))) {
     const file = join(base, ...name.split("/"));
@@ -103,5 +104,6 @@ function refuseBudget(dimension: "entries" | "bytes"): never {
   throw new Error(`Task coverage exceeds the ${dimension} dimension of the 4,096-entry/64-MiB fingerprint budget. Narrow plan.paths, consumers or sharedInputs to the pack's files and exclude dependency/generated/build folders. Revise the plan before removing a required consumer. No partial fingerprint was accepted.`);
 }
 export function changedPaths(before: Revision, after: Revision): string[] {
-  return [...new Set([...Object.keys(before.files), ...Object.keys(after.files)])].filter((name) => before.files[name] !== after.files[name]).sort();
+  const read = (revision: Revision, name: string) => Object.hasOwn(revision.files, name) ? revision.files[name] : undefined;
+  return [...new Set([...Object.keys(before.files), ...Object.keys(after.files)])].filter((name) => read(before, name) !== read(after, name)).sort();
 }

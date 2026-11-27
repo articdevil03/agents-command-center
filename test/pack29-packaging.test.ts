@@ -170,7 +170,7 @@ for (const scanHit of [true, false]) {
       assert.equal(readFileSync(join(temp, "installers", artifact), "utf8"), "previous");
       assert.equal(readFileSync(join(temp, "installers", artifact + ".sha256"), "utf8"), "previous hash");
       if (scanHit) { assert.match(run.stdout, /leak scan running/); assert.match(run.stderr, /payload.txt:1: pattern #1/); }
-      else { assert.match(run.stderr, /CC_EXPORT_PATTERNS file is missing/); assert.doesNotMatch(run.stdout, /leak scan skipped/); }
+      else { assert.match(run.stderr, /the pattern file is missing; nothing is exported unscanned/); assert.doesNotMatch(run.stdout, /top level/); assert.doesNotMatch(run.stdout, /leak scan skipped/); }
       assert.deepEqual(readdirSync(temp).filter((s) => s.startsWith("installer-stage-") || s.endsWith(".lock")), []);
     } finally { removeOwnedTree(temp); }
   });

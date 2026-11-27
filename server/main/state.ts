@@ -129,11 +129,11 @@ export let settingsService: SettingsService;
 export function setSettingsService(value: SettingsService): void { settingsService = value; }
 export let requestsStore: RequestsStore;
 export function setRequestsStore(value: RequestsStore): void { requestsStore = value; }
-export const changesByTab = new Map<string, GitChanges>();
+// null is a refresh that could not read Git; a tab with no entry has not been read yet. Neither is ever turned into an empty repository.
+export const changesByTab = new Map<string, GitChanges | null>();
 export const notesByTab = new Map<string, TabNotes>();
 export const changeGeneration = new Map<string, number>();
 export const requestActions: Record<string, { requestId: string; status: "running" | "done" | "failed"; message: string }> = {};
-export const EMPTY_CHANGES: GitChanges = { repo: false, branch: null, ahead: 0, behind: 0, lastCommit: null, uncommittedFiles: [] };
 export const EMPTY_NOTES: TabNotes = { path: null, content: "", truncated: false };
 export let launchSafety: LaunchSafety;
 export function setLaunchSafety(value: LaunchSafety): void { launchSafety = value; }

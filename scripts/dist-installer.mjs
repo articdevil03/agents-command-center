@@ -6,23 +6,43 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { FORBIDDEN_PACKAGED_ENTRIES, assertConfigClean } from "./export-public/scan.mjs";
+import { FORBIDDEN_PACKAGED_ENTRIES, PATTERN_FILE_NAME, assertConfigClean, fsRefusal, loadPatterns, safeName } from "./export-public/scan.mjs";
 
 export const root = fileURLToPath(new URL("..", import.meta.url));
 export const builderCli = createRequire(import.meta.url).resolve("electron-builder/cli.js");
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+// The private word list this build checks against, loaded the way the exporter loads it (same file, same loader); none on a machine without one.
+// An unreadable or invalid list throws the loader's own refusal, which names no path.
+export function installerPatterns() {
+  // A list the owner named explicitly must load or refuse (the exporter does the same); only the default file may be absent.
+  if (process.env.CC_EXPORT_PATTERNS !== undefined) return loadPatterns(resolve(process.env.CC_EXPORT_PATTERNS));
+  const file = join(root, PATTERN_FILE_NAME);
+  return existsSync(file) ? loadPatterns(file) : [];
+}
+// The step a failure happened in is always printed (a fixed label), never a path or a raw message.
+const tag = (error, step) => { if (error && typeof error === "object" && !error.installerStep) try { error.installerStep = step; } catch { /* frozen error */ } return error; };
+export function describeFailure(error) {
+  if (error?.exitCode) return error.message;
+  if (!error?.path) return error;
+  return `installer build stopped in step "${error.installerStep ?? "unknown"}": ${error.code ?? error.name}${error.syscall ? ` during ${error.syscall}` : ""} (details withheld, a raw message can name a packaged file)`;
+}
+// A path from the packaged or stage tree is printed only through the safe label; if the list cannot be loaded, no name is printed at all.
+function labelOf(path, what) {
+  try { return safeName(path, 0, installerPatterns(), what); } catch { return `<${what}, name withheld>`; }
+}
+
 // Only call for this invocation's uniquely allocated stage or temp tree.
 export function removeOwnedTree(dir) {
   if (!existsSync(dir)) return;
-  assert.ok(!lstatSync(dir).isSymbolicLink(), `refusing linked cleanup: ${dir}`);
+  if (lstatSync(dir).isSymbolicLink()) throw new assert.AssertionError({ message: `refusing linked cleanup: ${labelOf(dir, "cleanup folder")}` });
   for (const name of readdirSync(dir)) {
     const entry = join(dir, name), info = lstatSync(entry);
-    assert.ok(!info.isSymbolicLink(), `refusing linked cleanup: ${entry}`);
+    if (info.isSymbolicLink()) throw new assert.AssertionError({ message: `refusing linked cleanup: ${labelOf(entry, "cleanup entry")}` });
     if (info.isDirectory()) removeOwnedTree(entry);
     else unlinkSync(entry);
   }
-  assert.equal(readdirSync(dir).length, 0, `cleanup folder not empty: ${dir}`);
+  if (readdirSync(dir).length !== 0) throw new assert.AssertionError({ message: `cleanup folder not empty: ${labelOf(dir, "cleanup folder")}` });
   rmdirSync(dir);
 }
 
@@ -51,12 +71,15 @@ export async function run(command, args, { env = process.env, timeoutMs = 600000
   return output;
 }
 
-export function assertPackageClean(app) {
-  assert.ok(lstatSync(app).isDirectory(), `packaged app missing: ${app}`);
+export function assertPackageClean(app, patterns = installerPatterns()) {
+  let info;
+  try { info = lstatSync(app); } catch (error) { throw fsRefusal(error, safeName(app, 0, patterns, "packaged app")); }
+  assert.ok(info.isDirectory(), `packaged app missing: ${safeName(app, 0, patterns, "packaged app")}`);
   for (const entry of FORBIDDEN_PACKAGED_ENTRIES) assert.equal(existsSync(join(app, entry)), false, `private packaged entry: ${entry}`);
-  assertConfigClean(app);
-  const names = readdirSync(app).sort();
-  console.log(`resources/app top level: ${JSON.stringify(names)}`);
+  assertConfigClean(app, patterns);
+  let names;
+  try { names = readdirSync(app).sort(); } catch (error) { throw fsRefusal(error, "the packaged app folder"); }
+  console.log(`resources/app top level: ${JSON.stringify(names.map((name, position) => safeName(name, position, patterns, "entry")))}`);
   return names;
 }
 
@@ -64,7 +87,7 @@ export async function scanPackaged(app) {
   assertPackageClean(app);
   const patterns = resolve(process.env.CC_EXPORT_PATTERNS ?? join(root, ".leak-patterns.local"));
   if (!existsSync(patterns)) {
-    if (process.env.CC_EXPORT_PATTERNS !== undefined) throw new Error(`CC_EXPORT_PATTERNS file is missing: ${patterns}`);
+    if (process.env.CC_EXPORT_PATTERNS !== undefined) throw new Error("CC_EXPORT_PATTERNS file is missing");
     console.log("leak scan skipped: no private word list on this machine (only the owner's release build runs it)");
     return;
   }
@@ -89,9 +112,14 @@ export async function buildInstaller() {
   mkdirSync(dist, { recursive: true });
   const lock = join(dist, ".dist-installer.lock");
   // ponytail: exclusive lock never steals an ambiguous or stale PID. Remove a confirmed stale lock manually.
-  writeFileSync(lock, JSON.stringify({ pid: process.pid, started: Date.now() }), { flag: "wx" });
-  let stage, published = false;
+  let step = "lock", stage, published = false;
+  try { writeFileSync(lock, JSON.stringify({ pid: process.pid, started: Date.now() }), { flag: "wx" }); }
+  catch (error) {
+    if (error?.code === "EEXIST") throw Object.assign(new Error("an installer build lock already exists (dist/.dist-installer.lock); remove it only if no build is running"), { exitCode: 2 });
+    throw tag(error, step);
+  }
   try {
+    step = "stage app";
     stage = mkdtempSync(join(dist, "installer-stage-"));
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     const artifact = `Command Center Setup ${pkg.version}.exe`;
@@ -105,9 +133,11 @@ export async function buildInstaller() {
     Object.assign(env, { CC_RUNTIME_PROOF_RECORD: successRecord, CC_RUNTIME_PROOF_ARTIFACT: candidate, CC_RUNTIME_PROOF_RUN_ID: runId });
     const proof = process.env.CC_INSTALLER_PROOF ?? join(root, "scripts/pack29-runtime-proof.mjs");
     await run(process.execPath, [proof, "--electron", exe], { env });
+    step = "scan";
     assertPackageClean(join(stage, "win-unpacked/resources/app"));
     await scanPackaged(join(stage, "win-unpacked/resources/app"));
     assertRuntimeProofRecord(successRecord, candidate, runId, proofStartedAt);
+    step = "publish";
     const hash = sha256(readFileSync(candidate));
     const output = join(dist, "installers");
     mkdirSync(output, { recursive: true });
@@ -125,24 +155,30 @@ export async function buildInstaller() {
       const actualHash = sha256(readFileSync(destination));
       assert.equal(readFileSync(destination + ".sha256", "utf8"), `${actualHash}  ${artifact}\n`, `published checksum mismatch: ${destination} and ${destination}.sha256`);
       published = true;
+    } catch (error) {
+      // A filesystem failure while publishing names the step and the code only (its path would name the installer folder).
+      if (error?.syscall && !error.exitCode) throw Object.assign(new Error(`publishing the installer failed (${error.code ?? error.name})`), { exitCode: 2, cause: error });
+      throw error;
     } finally { if (existsSync(sidecar)) unlinkSync(sidecar); }
     console.log(`SHA-256 ${hash}\nInstaller: ${destination}`);
     return destination;
-  } finally {
+  } catch (error) { throw tag(error, step); }
+  finally {
     try {
       if (stage) {
         try { removeOwnedTree(stage); }
         catch (error) {
-          if (!published) throw error;
-          console.warn(`warning: could not remove the stage folder ${stage}: ${error.message}`);
+          if (!published) throw tag(error, "cleanup");
+          console.warn(`warning: could not remove the stage folder ${stage}: ${error?.path ? `${error.code ?? error.name} (details withheld, a raw filesystem message names a packaged file)` : error.message}`);
         }
       }
     }
-    finally { unlinkSync(lock); }
+    finally { try { unlinkSync(lock); } catch (error) { throw tag(error, "cleanup"); } }
   }
 }
 
 if (isMain(import.meta.url)) {
   if (process.argv.includes("--help")) { console.log("Usage: node scripts/dist-installer.mjs"); process.exit(0); }
-  buildInstaller().catch((error) => { console.error(error); process.exitCode = 1; });
+  // A refusal prints its own safe message; a raw filesystem error names a path, so only its code is printed.
+  buildInstaller().catch((error) => { console.error(describeFailure(error)); process.exitCode = 1; });
 }

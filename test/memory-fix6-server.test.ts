@@ -111,10 +111,12 @@ test("MM fix6 H10a2: a note the owner deleted is never brought back by a repeate
 test("MM fix6 H10a: only the last 100 draft ids are remembered per tab: the 101st send forgets the oldest and keeps the newest, and tabs do not share", () => {
   assert.equal(MAX_DRAFT_IDS, 100);
   const ids = createDraftIds(), a = "root|tab-a", b = "root|tab-b";
-  for (let i = 0; i < 101; i++) ids.remember(a, `d${i}`, `note${i}`);
+  for (let i = 0; i < 101; i++) ids.remember(a, `d${i}`, `note${i}`, i + 10);
   assert.equal(ids.find(a, "d0"), undefined, "the oldest was forgotten");
-  assert.equal(ids.find(a, "d1"), "note1"); assert.equal(ids.find(a, "d100"), "note100");
+  assert.deepEqual(ids.find(a, "d1"), { noteId: "note1", revision: 11 }); assert.deepEqual(ids.find(a, "d100"), { noteId: "note100", revision: 110 });
   assert.equal(ids.find(b, "d100"), undefined, "another tab does not see it");
+  ids.remember(a, "d100", "note100", 500);
+  assert.deepEqual(ids.find(a, "d100"), { noteId: "note100", revision: 500 }, "a later save moves the remembered revision, same note");
 });
 test("MM fix6 H10a: draftId is an exact key: only addMemoryNote takes it, and a wrong type, a bad length or bad characters are refused with nothing stored", async (t) => {
   const x = await rig(t);

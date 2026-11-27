@@ -118,6 +118,7 @@ test("registry: a server that died hard leaves a file that the next start uses t
   const body = JSON.parse(readFileSync(file, "utf8"));
   assert.equal(body.owner.pid, process.pid);
   assert.deepEqual(body.roots[0].known, [[200, T0 + 10]]);
+  assert.equal(body.roots[0].startedAt, T0, "the root's spawn time is persisted for recovery");
   // Another server's file: owner 4242 is dead, child 200 is still the same process, child 201 now has a different creation time.
   const crashed = join(dir, ".children-4242.json"); made.push(crashed);
   writeFileSync(crashed, JSON.stringify({ owner: { pid: 4242, created: T0 - 9000 }, roots: [{ pid: 100, rootCreated: T0, known: [[200, T0 + 10], [201, T0 + 11]] }] }));
@@ -125,7 +126,9 @@ test("registry: a server that died hard leaves a file that the next start uses t
   writeFileSync(alivesFile, JSON.stringify({ owner: { pid: 7, created: T0 - 1 }, roots: [{ pid: 100, rootCreated: T0, known: [[200, T0 + 10]] }] }));
   state.list = [{ pid: 100, ppid: 1, created: T0 }, { pid: 200, ppid: 100, created: T0 + 10 }, { pid: 201, ppid: 1, created: T0 + 9999 }, { pid: 7, ppid: 1, created: T0 - 1 }];
   state.killed.length = 0;
-  const result = await common.sweepOrphanedChildren({ ...deps, registryDir: () => dir });
+  // A real kill removes the process: the sweep now confirms the end with a list read after the last kill (old fake left it listed).
+  const killing = { ...deps, kill: async (pid: number) => { await deps.kill(pid); state.list = state.list!.filter((proc) => proc.pid !== pid); return true; } };
+  const result = await common.sweepOrphanedChildren({ ...killing, registryDir: () => dir });
   assert.deepEqual(state.killed.sort(), [100, 200], "the root and the child that are provably the recorded processes");
   assert.deepEqual({ checked: result.checked, killed: result.killed, finished: result.finished }, { checked: 2, killed: 2, finished: true });
   assert.equal(existsSync(crashed), false, "a handled file is removed");
@@ -135,7 +138,7 @@ test("registry: a server that died hard leaves a file that the next start uses t
   assert.equal(existsSync(file), false);
 });
 
-test("registry: the real start-up sweep looks in the data root's logs folder and removes an unreadable file", async () => {
+test("registry: the real start-up sweep looks in the data root's logs folder and removes a damaged JSON file", async () => {
   const logs = join(isolatedData, "logs");
   mkdirSync(logs, { recursive: true });
   const bad = join(logs, ".children-31337.json");
@@ -143,7 +146,7 @@ test("registry: the real start-up sweep looks in the data root's logs folder and
   made.push(bad);
   const result = await common.sweepOrphans();
   assert.deepEqual({ checked: result.checked, killed: result.killed, finished: result.finished }, { checked: 0, killed: 0, finished: true });
-  assert.equal(existsSync(bad), false, "the start-up sweep read this data root's logs folder");
+  assert.equal(existsSync(bad), false, "the start-up sweep read this data root's logs folder and removed the damaged JSON");
 });
 
 // ---- real process tree facts ----

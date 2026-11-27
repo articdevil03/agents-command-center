@@ -19,7 +19,7 @@ import {
 import { askerOf } from "./approvals.ts";
 import { launchedByOfRun } from "./launch.ts";
 import {
-  BACKPRESSURE_LIMIT, EMPTY_CHANGES, EMPTY_NOTES, MAX_RUN_OUTPUT, acpClis, activeLeaderTurns, changesByTab, chatStore, clientPrefs, clients, describeError,
+  BACKPRESSURE_LIMIT, EMPTY_NOTES, MAX_RUN_OUTPUT, acpClis, activeLeaderTurns, changesByTab, chatStore, clientPrefs, clients, describeError,
   laggingClients, launchSafety, leaderActivity, leaderJobs, leaderModels, leaderUsage, leaders, notesByTab, pendingApprovals, reportedChatProblems,
   requestActions, requestsStore, runOutput, runUsage, savingTabs, selectedTabId, settingsService, workspaces, vaultCopyAttention,
 } from "./state.ts";
@@ -116,7 +116,7 @@ export function stateMessage(): Record<string, unknown> {
         pendingApprovals: [...pendingApprovals.values()].filter((item) => item.tabId === tab.id).map(({ approvalId, tool, summary, createdAt, origin }) => ({ approvalId, tool, summary, createdAt, askedBy: askerOf(tab.id, origin) })),
         permissionAction: settingsService.state.permissionActions[tab.id],
         pendingRequestCount: requestsStore.pendingCount(tab.id),
-        changes: changesByTab.get(tab.id) ?? { ...EMPTY_CHANGES },
+        changes: changesByTab.get(tab.id) ?? null,
         notes: notesByTab.get(tab.id) ?? { ...EMPTY_NOTES },
         runs: engineRuns,
         processState: state,

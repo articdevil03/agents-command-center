@@ -80,7 +80,7 @@
   // ---- the parts of one tab ----
   const SWITCH_LINE = "When off, the AI is given nothing from Memory; chat history, Save and the AI's own access to your files stay as they are, and a reply already running keeps what it started with.";
   function switchCard(m, d) {
-    if (m.removed) return h("p", { class: "wr-note", "data-mm-removed": "" }, "This tab was removed. Its notes can only be read or deleted.");
+    if (m.removed) return h("p", { class: "wr-note", "data-mm-removed": "" }, "This tab was removed. Its notes can only be read, deleted or exported.");
     const busy = m.writingType === "setMemoryEnabled", lineId = `mm-${m.uid}-swline`;
     const state = busy ? h("span", { class: "mm-state busy" }, d.enabled ? "Turning off…" : "Turning on…") : h("span", { class: `mm-state ${d.enabled ? "on" : "off"}`, "data-mm-state": d.enabled ? "on" : "off" }, d.enabled ? "On" : "Off");
     const control = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": String(d.enabled === true), "aria-label": "Use saved notes", "aria-describedby": lineId, "data-mm": "enabled", "data-focus-key": "mm-switch", disabled: !m.canWrite });
@@ -178,7 +178,10 @@
       h("p", { class: "wr-limits", "data-mm-limits": "" }, M.counts.limits(draft, notes)), formActs(m, why, "Save note"));
   }
   const EMPTY = "Notes here are read by your Leader and crew before they work; add one with the button below, or ask the Leader in chat to remember something.";
-  const EMPTY_REMOVED = "Notes here are read by your Leader and crew before they work; ask the Leader in chat to remember something.";
+  const EMPTY_REMOVED = "No notes are kept for this removed tab. Notes kept for a removed tab can be read, deleted or exported here.";
+  const INTRO = "Notes each tab's Leader and crew read before they work. Edit, delete or add your own, or ask the Leader in chat.";
+  const INTRO_REMOVED = "This tab was removed. Its kept notes can be read, deleted or exported here.";
+  const CHAT_LINE = "The Leader can also propose a change in chat. You see the whole change and press Allow or Deny. Nothing changes without your answer.";
   function notesCard(m, d) {
     const notes = Array.isArray(d.notes) ? d.notes : [], draft = m.draft?.kind === "note" ? m.draft : null;
     const formAt = draft?.open ? (draft.noteId && notes.some((note) => note.id === draft.noteId) ? draft.noteId : "new") : null;
@@ -226,10 +229,10 @@
       h("span", {}, `These notes changed somewhere else.${m.draft ? " Your unsaved text is still here." : ""} Reload to see the new notes${m.draft ? ", then save again" : ""}.`), btn("Reload", "reload", "mm-reload", { disabled: m.reading || !m.connected })) : null;
     const elsewhere = m.live && !m.selected && m.entry?.status === "ready" ? h("p", { class: "wr-scopeline", "data-mm-elsewhere": "" }, "To change these notes, open this tab first.", btn("Open this tab", "open-tab", "mm-open-tab", { disabled: !m.connected })) : null;
     return [h("h3", {}, "Memory"),
-      h("p", { class: "settings-help mm-intro" }, "Notes each tab's Leader and crew read before they work. Edit, delete or add your own, or ask the Leader in chat."),
+      h("p", { class: "settings-help mm-intro" }, m.removed ? INTRO_REMOVED : INTRO),
       picker(m), elsewhere, staleBox,
       h("p", { class: "wr-status mm-status", role: "status", "data-tone": note?.tone ?? "", "data-mm-status": "" }, note?.text ?? ""), statusReload(m),
       ...tabBody(m), exportRow(m),
-      h("p", { class: "settings-help mm-chat" }, "The Leader can also propose a change in chat. You see the whole change and press Allow or Deny. Nothing changes without your answer.")];
+      m.removed ? null : h("p", { class: "settings-help mm-chat" }, CHAT_LINE)];
   };
 })();

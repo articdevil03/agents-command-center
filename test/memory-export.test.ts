@@ -6,6 +6,7 @@ import { join } from "node:path";
 import unzipper from "unzipper";
 import { createMemoryStore, memoryStoreFor } from "../server/memory/store.ts";
 import { buildMemoryExport, safeFileBase, type ExportTab } from "../server/memory/export.ts";
+import { leftOutHeader } from "../server/main/memory-export.ts";
 import type { HandoverContext } from "../server/memory/handovers.ts";
 import { scratchDir } from "./temp-root.ts";
 import { APP_KEY, HOST, PORT, request, root as httpRoot } from "./http-helpers.ts";
@@ -128,6 +129,35 @@ test("MM export: an unreadable handover is skipped with a visible warning, the n
   assert.ok(result.ok);
   assert.deepEqual(Object.keys(await bodyOf(result.bytes)), ["Note.md"]);
   assert.match(result.warnings[0], /latest handover of alpha-dev could not be read/);
+});
+
+test("MM export F15: only an unreadable handover is not 'nothing here'; the truly empty reason stays exact; a partial export still ships and says what is missing", async () => {
+  const w = world(["alpha-dev", "beta-dev"]);
+  const broken = (tabId: string) => mkdirSync(join(w.folder, ".command-center", tabId, "RESUME.md"), { recursive: true }); // a folder where the file should be
+  broken("alpha-dev");
+  const only = buildMemoryExport(w.dataRoot, w.plan(["alpha-dev"]), false, WHEN);
+  assert.deepEqual(only, { ok: false, reason: "Nothing was exported: a latest handover could not be read, and there are no saved notes to export." });
+  assert.doesNotMatch((only as any).reason, /no saved notes or handover here/, "an unreadable handover is not reported as absent content");
+  const empty = buildMemoryExport(w.dataRoot, w.plan(["beta-dev"]), false, WHEN);
+  assert.deepEqual(empty, { ok: false, reason: "Nothing to export: there are no saved notes or handover here." }, "a truly empty tab keeps its exact reason");
+  const mixed = buildMemoryExport(w.dataRoot, w.plan(["alpha-dev", "beta-dev"]), true, WHEN);
+  assert.equal(mixed.ok, false, "unreadable handover next to an empty tab is still not 'nothing here'");
+  assert.match((mixed as any).reason, /could not be read/);
+  add(w.store, "beta-dev", "Kept", "k1");
+  const partial = buildMemoryExport(w.dataRoot, w.plan(["alpha-dev", "beta-dev"]), true, WHEN) as any;
+  assert.ok(partial.ok);
+  assert.deepEqual(Object.keys(await bodyOf(partial.bytes)), ["beta-dev/Kept.md"]);
+  assert.deepEqual(partial.leftOut, ["the handover for alpha-dev, it could not be read"]);
+});
+
+test("MM export F16: the left-out header holds every phrase up to ten; above ten it holds nine and 'and N more' (N = total minus nine)", () => {
+  const names = (count: number) => Array.from({ length: count }, (_, i) => `the handover for Tab ${i + 1}, it could not be read`);
+  const decoded = (count: number): string[] => JSON.parse(decodeURIComponent(leftOutHeader(names(count))));
+  for (const count of [0, 1, 9, 10]) assert.deepEqual(decoded(count), names(count), `${count} omissions: all named, nothing summarised`);
+  assert.deepEqual(decoded(11), [...names(11).slice(0, 9), "and 2 more"]);
+  assert.deepEqual(decoded(24), [...names(24).slice(0, 9), "and 15 more"]);
+  assert.equal(decoded(24).length, 10, "never more than ten phrases");
+  assert.equal(JSON.parse(decodeURIComponent(leftOutHeader(["x".repeat(500)])))[0].length, 200, "each phrase stays bounded");
 });
 
 // ---- the HTTP route, against a real spawned server (its data folder is a temp copy) -----------------------------------------------

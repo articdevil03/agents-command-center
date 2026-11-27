@@ -123,7 +123,8 @@ export function validateTask(raw: unknown): Task {
     const run = executions.get(entry.executionId);
     if (!run || run.kind !== kind || !run.verified || run.status !== "success" || run.processEnd !== "confirmed" || run.resultRevision !== entry.revision) throw new Error("Invalid execution evidence reference");
   };
-  array(raw.checks, (c) => { evidence(c, ["name"]); id(c.name); if (!raw.plan.checks.includes(c.name)) throw new Error("Unknown check"); reference(c, "check"); });
+  // A plan revision may rename or remove checks: history keeps the old ones. Only evidence from a run of the CURRENT plan must name a current check.
+  array(raw.checks, (c) => { evidence(c, ["name"]); id(c.name); reference(c, "check"); if (executions.get(c.executionId)!.planVersion === raw.planVersion && !raw.plan.checks.includes(c.name)) throw new Error("Unknown check"); });
   array(raw.checkpoints, (c) => { evidence(c); reference(c, "checkpoint"); });
   array(raw.findings, (f) => {
     object(f, ["id", "executionId", "text", "real", "minimal"]); id(f.id); text(f.text); bool(f.real); bool(f.minimal);

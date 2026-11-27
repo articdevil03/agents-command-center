@@ -84,7 +84,7 @@
 
     const lookState = structuredClone(window.__latestState);
     const lookTab = lookState.projects.flatMap((project) => project.tabs).find((tab) => tab.id === "alpha-dev");
-    lookTab.changes = { repo: true, branch: "redesign", ahead: 2, behind: 1, lastCommit: { hash: "a41bf2a", subject: "Pack C" }, uncommittedFiles: [{ status: "M", path: "public/app.js" }, { status: "A", path: "test/look.test.js" }, { status: "D", path: "public/old.css" }] };
+    lookTab.changes = { repo: true, branch: "redesign", ahead: 2, behind: 1, upstream: "present", lastCommit: { hash: "a41bf2a", subject: "Pack C" }, uncommittedFiles: [{ status: "M", path: "public/app.js" }, { status: "A", path: "test/look.test.js" }, { status: "D", path: "public/old.css" }] };
     lookTab.notes = { path: "C:\\project\\.command-center\\RESUME.md", content: "# Where we left off\nCommand Center look pass\n- Settings follows the approved mockup\n- Request safety remains server-owned", truncated: false };
     deliver(lookState);
     requireElement('[data-l="changes"]').click();

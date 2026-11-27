@@ -16,8 +16,11 @@ import { pack29OpenCodeModelsMutations, pack29OpenCodeModelsCatchMap } from "../
 const root = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 
 test("Pack A mutation targets are registered, unique and mapped to existing catching tests", { skip: process.env.CC_MUTATION_PROOF === "1" }, () => {
-  const rows = mutations.filter(([name]) => name.startsWith("ccpa-") || name.startsWith("ccpa2-") || name.startsWith("ccpa3-") || name.startsWith("ccpb-") || name.startsWith("ccmm-") || name.startsWith("cctl-"));
-  assert.equal(rows.length, 371 + 224 + 35, "the complete Pack A guard inventory (371), the 224 Memory manager guards (ccmm-) and the 35 temp-leak guards (cctl-) must be FOUND");
+  const rows = mutations.filter(([name]) => name.startsWith("ccpa-") || name.startsWith("ccpa2-") || name.startsWith("ccpa3-") || name.startsWith("ccpb-") || name.startsWith("ccmm-") || name.startsWith("cctl-")
+    || name.startsWith("af-") || name.startsWith("afw-") || name.startsWith("ccaf-") || name.startsWith("af2-") || name.startsWith("af3-") || name.startsWith("af4-"));
+  assert.equal(rows.length, 371 + 224 + 35 + 46 + 24 + 8 + 6, "the complete Pack A guard inventory (371), the 224 Memory manager guards (ccmm-), the 35 temp-leak guards (cctl-), the 46 final-audit guards (af- 20, afw- 5, ccaf- 21), the 24 review-round-1 guards (af2-), the 8 review-round-2 guards (af3-) and the 6 review-round-3 guards (af4-) must be FOUND");
+  const auditRows = (prefix: string) => rows.filter(([name]) => name.startsWith(prefix)).length;
+  assert.deepEqual([auditRows("af-"), auditRows("afw-"), auditRows("ccaf-"), auditRows("af2-"), auditRows("af3-"), auditRows("af4-")], [20, 5, 21, 24, 8, 6], "final-audit guards per prefix: af-, afw-, ccaf-, af2-, af3-, af4-");
   const map = JSON.parse(readFileSync(join(root, "scripts/mutations/catch-map.json"), "utf8"));
   for (const row of rows) {
     assert.deepEqual(targetProblems([row]), [], row[0]);

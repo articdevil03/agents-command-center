@@ -297,25 +297,34 @@ test("round 1 fix 15: an app page that cannot load shows the error page with the
 test("a failed page load or link open never becomes an unhandled rejection, and the folder picker is parented to the window", async () => {
   const unhandled = [];
   const onUnhandled = (reason) => unhandled.push(reason);
+  // Take over the reporting: the runner's own listener would fail the run with the escaped error itself, so this test's check could never be the one that fails.
+  const runnerListeners = process.listeners("unhandledRejection");
+  process.removeAllListeners("unhandledRejection");
   process.on("unhandledRejection", onUnhandled);
   try {
-    const h = shellHarness();
+    // The shell's own openExternal rejects (no handler for the link): audit finding 19, a real main-frame navigation reaches that boundary.
+    const h = shellHarness({}, { openExternal: () => Promise.reject(new Error("no application handles this link")) });
     const ready = h.ready();
     await Promise.resolve();
     h.proc.stdout.emit("data", Buffer.from("Command Center running at http://127.0.0.1:51234\n"));
     await within(ready, "ready");
-    h.wireNavigationPolicy(h.win, "http://127.0.0.1:51234");
+    // main.js wired the navigation policy when the app page loaded; emit the event Electron emits for a link click.
+    const link = "https://example.com/docs?a=1";
+    let prevented = 0;
+    h.win.webContents.emit("will-navigate", { isMainFrame: true, preventDefault: () => prevented++ }, link);
+    assert.deepEqual(h.external, [link], "exactly one open, of the exact URL");
+    assert.equal(prevented, 1, "the window itself never navigates away");
     h.win.loadURL = () => Promise.reject(Object.assign(new Error("net::ERR_FAILED"), { code: "ERR_FAILED" }));
     h.proc.emit("exit", 9);
     h.win.loadURL = () => Promise.reject(Object.assign(new Error("ERR_ABORTED (-3)"), { code: "ERR_ABORTED" }));
     h.proc.emit("exit", 9);
-    await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(unhandled, [], "no load rejection escaped");
+    for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(unhandled, [], "no load rejection and no rejected link open escaped");
     const picked = await h.ipcHandlers.get("cc:pick-folder")({ sender: h.win.webContents });
     assert.equal(picked, "C:/Chosen");
     assert.deepEqual(h.parents, [h.win], "the dialog has the window as its parent, so it cannot open behind the app");
   } finally {
     process.off("unhandledRejection", onUnhandled);
+    for (const listener of runnerListeners) process.on("unhandledRejection", listener);
   }
 });

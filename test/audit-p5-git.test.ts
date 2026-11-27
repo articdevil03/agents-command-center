@@ -55,6 +55,7 @@ async function fixture(t: any, native = false) {
       let stdout = "";
       if (command === "rev-parse") {
         if (arg === "--is-inside-work-tree") stdout = "true";
+        else if (arg === "--show-prefix") stdout = "";
         else { const value = arg === "HEAD" ? model.head : model.upstream; result = value ? { stdout: value } : failed(128); }
       } else if (command === "symbolic-ref") result = model.branch ? { stdout: args.includes("--short") ? model.branch : `refs/heads/${model.branch}` } : failed(1);
       else if (command === "show-ref") result = model.head ? { stdout: model.head } : failed(1);

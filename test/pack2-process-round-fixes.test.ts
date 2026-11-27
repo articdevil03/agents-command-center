@@ -74,12 +74,14 @@ test("round 1 fix 9: a kill that failed keeps the tracking, in memory and in the
   const crashed = join(dir, ".children-4242.json"); made.push(crashed);
   writeFileSync(crashed, JSON.stringify({ owner: { pid: 4242, created: T0 - 9000 }, roots: [{ pid: 100, rootCreated: T0, known: [[200, T0 + 10]] }] }));
   works = false; state.killed.length = 0;
-  const list = [{ pid: 100, ppid: 1, created: T0 }, { pid: 200, ppid: 100, created: T0 + 10 }];
-  const failed = await common.sweepOrphanedChildren({ list: async () => list, kill, registryDir: () => dir });
+  // a kill that worked really ends the process: it leaves the list the sweep reads afterwards (the sweep proves the tree ended before it removes the file)
+  let list = [{ pid: 100, ppid: 1, created: T0 }, { pid: 200, ppid: 100, created: T0 + 10 }];
+  const sweepKill = async (pid: number) => { const ok = await kill(pid); if (ok) list = list.filter((proc) => proc.pid !== pid); return ok; };
+  const failed = await common.sweepOrphanedChildren({ list: async () => list, kill: sweepKill, registryDir: () => dir });
   assert.deepEqual({ checked: failed.checked, killed: failed.killed }, { checked: 2, killed: 0 });
   assert.equal(existsSync(crashed), true, "kills failed: the file stays");
   works = true;
-  const retried = await common.sweepOrphanedChildren({ list: async () => list, kill, registryDir: () => dir });
+  const retried = await common.sweepOrphanedChildren({ list: async () => list, kill: sweepKill, registryDir: () => dir });
   assert.deepEqual({ checked: retried.checked, killed: retried.killed }, { checked: 2, killed: 2 });
   assert.equal(existsSync(crashed), false, "kills worked: the file goes");
 });
@@ -103,26 +105,26 @@ test("round 2 fix 1: the start-up sweep handles every file at once and stops wai
 
 test("pack 19b: when the start-up sweep's cap wins it says so (finished false), and `late` settles with the counts of the work that ended after the cap", async () => {
   const dir = scratch();
-  const list = [100, 101, 102].map((pid) => ({ pid, ppid: 1, created: T0 }));
+  let list = [100, 101, 102].map((pid) => ({ pid, ppid: 1, created: T0 }));
   for (const pid of [100, 101, 102]) {
     const file = join(dir, `.children-${4300 + pid}.json`); made.push(file);
     writeFileSync(file, JSON.stringify({ owner: { pid: 4300 + pid, created: T0 - 9000 }, roots: [{ pid, rootCreated: T0, known: [] }] }));
   }
-  const capped = await common.sweepOrphanedChildren({ list: async () => list, kill: async () => { await sleep(600); return true; }, registryDir: () => dir, capMs: 200 });
+  const capped = await common.sweepOrphanedChildren({ list: async () => list, kill: async (pid: number) => { await sleep(600); list = list.filter((proc) => proc.pid !== pid); return true; }, registryDir: () => dir, capMs: 200 });
   assert.equal(capped.finished, false, "the cap won, and the result says so");
   assert.deepEqual(await capped.late, { checked: 3, killed: 3, unchecked: false }, "late settles with the counts of the work that ended after the cap");
 });
 
 test("pack 19b: the start-up report says only the kills made after the cap, and an unreadable late list says unchecked", async () => {
   const dir = scratch();
-  const list = [100, 101, 102].map((pid) => ({ pid, ppid: 1, created: T0 }));
+  let list = [100, 101, 102].map((pid) => ({ pid, ppid: 1, created: T0 }));
   for (const pid of [100, 101, 102]) {
     const file = join(dir, `.children-${4300 + pid}.json`); made.push(file);
     writeFileSync(file, JSON.stringify({ owner: { pid: 4300 + pid, created: T0 - 9000 }, roots: [{ pid, rootCreated: T0, known: [] }] }));
   }
   // pid 100 is stopped before the cap, pids 101 and 102 after it
   const lines: string[] = [];
-  const capped = await common.sweepOrphanedChildren({ list: async () => list, kill: async (pid: number) => { if (pid !== 100) await sleep(600); return true; }, registryDir: () => dir, capMs: 200 });
+  const capped = await common.sweepOrphanedChildren({ list: async () => list, kill: async (pid: number) => { if (pid !== 100) await sleep(600); list = list.filter((proc) => proc.pid !== pid); return true; }, registryDir: () => dir, capMs: 200 });
   common.reportStartupSweep(capped, 200, (line: string) => lines.push(line), String);
   assert.equal(capped.killed, 1, "one kill ended before the cap");
   await capped.late;

@@ -6,7 +6,7 @@ import { resolveDataRoot } from "../data-root.ts";
 import { writeFileSynced, replaceFile } from "../safe-file.ts";
 import { leaderChildEnv, windowsPowerShellPath, windowsTaskkillPath } from "./cli-path.ts";
 import { sweepOrphanedChildren, type RegistryFile, type SweepResult } from "./orphans.ts";
-import { publishEndReceipt, type RunIdentity } from "./process-receipts.ts";
+import { publishEndReceipt, killEach, killOrder, BEFORE_SPAWN_MS, AFTER_SPAWN_MS, type RunIdentity } from "./process-receipts.ts";
 import { LIST_TIMEOUT_MS, KILL_TIMEOUT_MS, KILL_CONFIRM_MS } from "./types.ts";
 
 // Same tree kill the runner uses: the shell wrapper's pid is not the real CLI.
@@ -60,9 +60,9 @@ export type TreeTracker = { watch: (pid: number, startedAt?: number, slow?: bool
 const POLL_MS = 5_000;
 const SLOW_POLL_MS = 30_000;
 export { LIST_TIMEOUT_MS, KILL_TIMEOUT_MS };
-// A process is ours when it was created within this window around the moment we spawned it.
-const BEFORE_SPAWN_MS = 5_000;
-const AFTER_SPAWN_MS = 2_000;
+// A process is ours when it was created within the spawn window (BEFORE_SPAWN_MS, AFTER_SPAWN_MS in process-receipts.ts) around the moment we spawned it.
+// The spawn moment is persisted with the root (registry and receipt) so recovery can use the same bound after a crash.
+const spawnTime = (root: { startedAt: number }): { startedAt?: number } => Number.isSafeInteger(root.startedAt) && root.startedAt > 0 ? { startedAt: root.startedAt } : {};
 const LIST_SCRIPT = '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId),$(if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 })" }';
 
 // List/kill helpers belong to the caller too. A reporting timeout never forgets their handles.
@@ -199,7 +199,7 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
     try {
       const keep = [...roots].filter((root) => root.run || root.known.size > 0 || root.rootCreated !== null);
       if (!keep.length) { try { unlinkSync(file); } catch { /* none written */ } return; }
-      const body: RegistryFile = { owner: { pid: process.pid, created: ownerCreated }, roots: keep.map((root) => ({ pid: root.pid, rootCreated: root.rootCreated, known: [...root.known], ...(root.endedAt === null ? {} : { rootExitedAt: root.endedAt }), ...(root.run ? { run: root.run } : {}) })) };
+      const body: RegistryFile = { owner: { pid: process.pid, created: ownerCreated }, roots: keep.map((root) => ({ pid: root.pid, rootCreated: root.rootCreated, ...spawnTime(root), known: [...root.known], ...(root.endedAt === null ? {} : { rootExitedAt: root.endedAt }), ...(root.run ? { run: root.run } : {}) })) };
       // Only the logs folder itself is created, never its parents: a data root that is gone (a test removed it) is not brought back by the exit hook.
       try { mkdirSync(dir); } catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
       const temp = `${file}.tmp`;
@@ -300,9 +300,11 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
           discover(root, list);
           if (strict && unreadableOwnedIdentity(list)) { failed = 1; writeRegistry(); return null; }
           const alive = new Map(list.map((proc) => [proc.pid, proc.created]));
-          const targets = [...root.known].filter(([knownPid, created]) => alive.get(knownPid) === created).map(([knownPid]) => knownPid);
-          if (root.rootCreated !== null && alive.get(root.pid) === root.rootCreated) targets.push(root.pid);
-          const results = await Promise.all(targets.map((target) => deps.kill(target)));
+          const identities = [...root.known].filter(([knownPid, created]) => alive.get(knownPid) === created);
+          if (root.rootCreated !== null && alive.get(root.pid) === root.rootCreated) identities.push([root.pid, root.rootCreated]);
+          // Deepest first, one at a time, each after a fresh list: a pid that changed hands while an earlier kill ran is not killed.
+          const ordered = killOrder(identities, list), targets = ordered.map(([target]) => target);
+          const results = await killEach(ordered, deps);
           if (strict || root.run) {
             // Accepted taskkill is only a request. Keep every identity until a FRESH list proves absence.
             const after = await deps.list();
@@ -317,7 +319,7 @@ export function createTreeTracker(deps: TreeDeps): TreeTracker {
             if (root.run) {
               const dir = deps.registryDir?.();
               if (!dir || root.rootCreated === null && root.endedAt === null) { failed = 1; writeRegistry(); return null; }
-              try { publishEndReceipt(dir, { pid: root.pid, rootCreated: root.rootCreated, known: [...root.known], ...(root.endedAt === null ? {} : { rootExitedAt: root.endedAt }), run: root.run }); }
+              try { publishEndReceipt(dir, { pid: root.pid, rootCreated: root.rootCreated, ...spawnTime(root), known: [...root.known], ...(root.endedAt === null ? {} : { rootExitedAt: root.endedAt }), run: root.run }); }
               catch { failed = 1; writeRegistry(); return null; }
             }
             roots.delete(root); reschedule(); writeRegistry();

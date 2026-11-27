@@ -140,8 +140,10 @@ for (const name of ["server/app.js", "node_modules/x/index.js", `public/${word}.
       f.put(name, `clean\n${word}\n`);
       const result = f.run();
       assert.equal(result.code, 1, result.out);
-      assert.ok(result.out.includes(`${name}:2: pattern #1`), result.out);
-      if (name.includes(word)) assert.match(result.out, /\(file name\): pattern #1/);
+      const shown = name.includes(word) ? "<file #\\d+, name withheld>" : name.replaceAll(".", "\\.");
+      assert.match(result.out, new RegExp(`${shown}:2: pattern #1$`, "m"), result.out);
+      if (name.includes(word)) assert.match(result.out, /<file #\d+, name withheld> \(file name\): pattern #1$/m);
+      assert.equal(result.out.includes(word), false, "the detected word never reaches the log");
     } finally { removeOwnedTree(f.temp); }
   });
 }
@@ -160,6 +162,7 @@ for (const [label, content] of [
         const result = f.run();
         assert.equal(result.code, 1, result.out);
         assert.ok(result.out.includes(`${own}:1: built-in`), result.out);
+        for (const secret of ["author", "mailhost", "Jane Doe"]) assert.equal(result.out.includes(secret), false, `${label}: ${secret} reached the log`);
         f.put(own, "clean");
       }
     } finally { removeOwnedTree(f.temp); }
@@ -216,7 +219,8 @@ test("UTF-16 both byte orders and binary bytes are scanned in dependencies", () 
       f.put("node_modules/x/data.bin", bytes);
       const result = f.run();
       assert.equal(result.code, 1, result.out);
-      assert.match(result.out, /node_modules\/x\/data.bin:2: pattern #1/);
+      assert.match(result.out, /node_modules\/x\/data.bin:2: pattern #1$/m);
+      assert.equal(result.out.includes(word), false, "the detected word never reaches the log");
     } finally { removeOwnedTree(f.temp); }
   }
 });
@@ -248,5 +252,133 @@ test("explicit missing reviewed list refuses both packaged and ordinary exports"
       assert.match(result.out, /CC_EXPORT_REVIEWED file is missing/);
     }
     assert.throws(() => loadReviewedFiles(f.reviewed), /allowlist is missing or malformed/);
+  } finally { removeOwnedTree(f.temp); }
+});
+
+// Synthetic canaries, built from parts so this file holds no address or profile path for the export's own scan.
+const canaryMail = ["canaryperson", ["canarymail", "com"].join(".")].join("@");
+const canaryName = "quixoticcanary";
+const canaryProfile = ["C:", "Users", canaryName].join("\\");
+const canaryValues = [word, "canaryperson", "canarymail", canaryName];
+const noLeak = (text: string, label: string) => { for (const value of canaryValues) assert.equal(text.toLowerCase().includes(value), false, `${label}: ${value} reached the log`); };
+
+test("packaged scan prints rule and location for every hit kind in content and names, never the detected values", () => {
+  const f = fixture();
+  try {
+    f.put("server/content.js", `one\n${word}\n${canaryMail}\n${canaryProfile}\\Documents\n`);
+    f.put(`server/${word}.txt`, "harmless");
+    f.put(`server/${canaryMail}.txt`, "harmless");
+    f.put(`server/c/Users/${canaryName}/f.txt`, "harmless");
+    const result = f.run();
+    assert.equal(result.code, 1, result.out);
+    noLeak(result.out, "packaged");
+    assert.match(result.out, /server\/content\.js:2: pattern #1$/m);
+    assert.match(result.out, /server\/content\.js:3: built-in email address$/m);
+    assert.match(result.out, /server\/content\.js:4: built-in Windows user-profile path$/m);
+    assert.match(result.out, /<file #\d+, name withheld> \(file name\): pattern #1$/m);
+    assert.match(result.out, /<file #\d+, name withheld> \(file name\): built-in email address$/m);
+    assert.match(result.out, /<file #\d+, name withheld> \(file name\): built-in Windows user-profile path$/m);
+  } finally { removeOwnedTree(f.temp); }
+});
+
+test("UTF-16 both orders and binary files report rule and location without the detected values, in the packaged scan", () => {
+  const body = `first\n${word}\n${canaryMail}\n${canaryProfile}\\x\n`;
+  for (const bytes of [Buffer.from(body, "utf16le"), Buffer.from(body, "utf16le").swap16(), Buffer.concat([Buffer.from([255, 0, 7]), Buffer.from("\n" + body)])]) {
+    const f = fixture();
+    try {
+      f.put("server/data.bin", bytes);
+      const result = f.run();
+      assert.equal(result.code, 1, result.out);
+      noLeak(result.out, "wide or binary");
+      assert.match(result.out, /server\/data\.bin:\d+: pattern #1$/m);
+      assert.match(result.out, /server\/data\.bin:\d+: built-in email address$/m);
+      assert.match(result.out, /server\/data\.bin:\d+: built-in Windows user-profile path$/m);
+    } finally { removeOwnedTree(f.temp); }
+  }
+});
+
+test("reviewed-file reports never print a dependency name that carries a detected value", () => {
+  const f = fixture();
+  const path = `node_modules/x/${word}.bin`;
+  const ghost = `node_modules/y/${word}-gone.bin`;
+  try {
+    f.put(path, "clean");
+    writeFileSync(f.reviewed, JSON.stringify({ version: 1, files: [reviewedEntry(path, "clean"), reviewedEntry(ghost, "x")] }));
+    f.put(path, "clean!");
+    const result = f.run();
+    assert.equal(result.code, 1, result.out);
+    noLeak(result.out, "reviewed reports");
+    assert.match(result.out, /reviewed file changed, scanning it normally: <file #\d+, name withheld>$/m);
+    assert.match(result.out, /reviewed entry not present: <reviewed entry #2, name withheld>$/m);
+  } finally { removeOwnedTree(f.temp); }
+});
+
+// Audit round 1, finding 6: EVERY refusal and error that names a file prints the safe label when the name is itself a hit.
+const noWord = (text: string, label: string) => assert.equal(text.toLowerCase().includes(word), false, `${label}: the private word reached the log`);
+
+test("a config file, a forbidden entry and a plain-file refusal named with the private word print the withheld label, rule and exit 2", () => {
+  const f = fixture();
+  try {
+    f.put(`config/${word}.json`, "x");
+    const config = f.run();
+    assert.equal(config.code, 2, config.out); noWord(config.out, "config file");
+    assert.match(config.out, /private packaged entry: forbidden entry <file #\d+, name withheld> \(config seed allow-list\)/);
+    unlinkSync(join(f.app, "config", `${word}.json`));
+    f.put(`node_modules/${word}/.leak-patterns.local`, "x");
+    const forbidden = f.run();
+    assert.equal(forbidden.code, 2, forbidden.out); noWord(forbidden.out, "forbidden entry");
+    assert.match(forbidden.out, /refusing packaged scan: forbidden entry <file #\d+, name withheld>/);
+    unlinkSync(join(f.app, "node_modules", word, ".leak-patterns.local")); rmdirSync(join(f.app, "node_modules", word));
+    assert.equal(f.run().code, 0, "control: with the entries removed the payload is clean");
+    f.put("config/.gitkeep", ""); f.put("config/safe-name.json", "x");
+    const plain = f.run();
+    assert.equal(plain.code, 2, plain.out);
+    assert.ok(plain.out.includes("forbidden entry config/safe-name.json"), "an ordinary safe name still prints as it is");
+  } finally { removeOwnedTree(f.temp); }
+});
+
+test("a link named with the private word is refused without its name", (t) => {
+  const f = fixture();
+  const link = join(f.app, `${word}-link`);
+  let linked = false;
+  try {
+    try { symlinkSync(f.temp, link, "junction"); linked = true; }
+    catch (error) {
+      if (["EPERM", "EACCES"].includes(error.code)) { t.skip("link creation requires privileges here"); return; }
+      throw error;
+    }
+    const result = f.run();
+    assert.equal(result.code, 2, result.out); noWord(result.out, "link");
+    assert.match(result.out, /refusing packaged scan: <file #\d+, name withheld> is a link/);
+  } finally { if (linked) unlinkSync(link); removeOwnedTree(f.temp); }
+});
+
+test("a raw filesystem error on a private-named path prints its code and the safe label, never the raw message", { skip: process.platform !== "win32" }, (t) => {
+  const f = fixture();
+  const path = `node_modules/x/${word}.js`, full = join(f.app, path);
+  const icacls = (...args: string[]) => spawnSync("icacls", [full, ...args], { encoding: "utf8", windowsHide: true });
+  const who = spawnSync("whoami", { encoding: "utf8", windowsHide: true }).stdout.trim();
+  let denied = false;
+  try {
+    f.put(path, "clean");
+    denied = Boolean(who) && icacls("/deny", `${who}:(R)`).status === 0;
+    if (!denied) { t.skip("cannot deny read here"); return; }
+    const result = f.run();
+    assert.equal(result.code, 2, result.out); noWord(result.out, "filesystem error");
+    assert.match(result.out, /refusing packaged scan: filesystem error E(?:ACCES|PERM) on <file #\d+, name withheld>/);
+  } finally { if (denied) icacls("/remove:d", who); removeOwnedTree(f.temp); }
+});
+
+// Audit round 2, finding 6(b): an unreadable pattern file prints its error code and a fixed label, never the raw message or a path holding a private word.
+test("an unreadable pattern file (named with the private word) prints its code and no name, keeps exit 2, in stdout and stderr", () => {
+  const f = fixture();
+  try {
+    const unreadable = join(f.temp, `${word}-list`);
+    mkdirSync(unreadable); // reading a folder as a file fails with EISDIR
+    const result = f.run(f.app, unreadable);
+    assert.equal(result.code, 2, result.out);
+    noLeak(result.out, "unreadable pattern file");
+    assert.match(result.out, /the pattern file cannot be read \(EISDIR\); nothing is exported unscanned/);
+    assert.doesNotMatch(result.out, /0 hits/);
   } finally { removeOwnedTree(f.temp); }
 });

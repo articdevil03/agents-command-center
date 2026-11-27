@@ -12,6 +12,7 @@ export type ExportResult = { ok: true; bytes: Buffer; files: string[]; warnings:
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩<>:"/\\|?*]/g;
 const MAX_BASE_BYTES = 120;
 const HANDOVER_TITLE = "Latest handover";
+const UNREADABLE_ONLY = "Nothing was exported: a latest handover could not be read, and there are no saved notes to export.";
 
 /** A title as a safe Windows and ZIP file name stem: no separators, drive letters, control characters, trailing dots or spaces, reserved names; never empty. */
 export function safeFileBase(title: string): string {
@@ -58,7 +59,8 @@ export function buildMemoryExport(dataRoot: string, tabs: ExportTab[], withFolde
     }
     for (const note of memory.memory.notes) entries.push({ name: prefix + name(note.title), data: Buffer.from(note.body, "utf8") });
   }
-  if (!entries.length) return { ok: false, reason: "Nothing to export: there are no saved notes or handover here." };
+  // A handover that could not be read is not an absent one: with nothing else to export, say so instead of claiming there is nothing here.
+  if (!entries.length) return { ok: false, reason: leftOut.length ? UNREADABLE_ONLY : "Nothing to export: there are no saved notes or handover here." };
   try { return { ok: true, bytes: buildZip(entries, now), files: entries.map((entry) => entry.name), warnings, leftOut }; }
   catch (error) { return { ok: false, reason: plainZipReason(error) }; }
 }

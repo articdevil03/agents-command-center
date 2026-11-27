@@ -91,8 +91,10 @@ test("the server start finishes what a crashed earlier server left behind: its r
   let server: Server | null = null;
   try {
     await Promise.all([once(owner, "spawn"), once(orphan, "spawn")]);
-    const created = (await listProcesses())?.find((proc) => proc.pid === orphan.pid)?.created;
+    const listed = await listProcesses();
+    const created = listed?.find((proc) => proc.pid === orphan.pid)?.created;
     assert.ok(created, "the fake child is in the process list");
+    const stopped = 1 + (listed ?? []).filter((proc) => proc.ppid === orphan.pid).length; // the sweep stops the root and every process the list shows under it (a console host)
     writeFileSync(registry, JSON.stringify({ owner: { pid: owner.pid, created: 1 }, roots: [{ pid: orphan.pid, rootCreated: created, known: [] }] }));
     assert.equal(alive(orphan.pid!), true);
     server = await boot(data);
@@ -100,7 +102,7 @@ test("the server start finishes what a crashed earlier server left behind: its r
     while ((alive(orphan.pid!) || existsSync(registry) || !server.log().includes("[cleanup]")) && Date.now() < end) await sleep(50);
     assert.equal(alive(orphan.pid!), false, `the start-up sweep stopped the leftover child: ${server.log().slice(-300)}`);
     assert.equal(existsSync(registry), false, "the dead server's registry file is removed");
-    assert.match(server.log(), /\[cleanup\] stopped 1 processes left by an earlier server/);
+    assert.ok(server.log().includes(`[cleanup] stopped ${stopped} processes left by an earlier server`), server.log().slice(-300));
   } finally {
     for (const child of [owner, orphan]) if (child.exitCode === null && child.signalCode === null) child.kill(); // through the objects this test spawned, never a bare pid
     await server?.stop();
@@ -120,14 +122,16 @@ test("round 1 fix 2: the server listens only after the start-up sweep finished, 
   let server: Server | null = null;
   try {
     await Promise.all([once(owner, "spawn"), once(orphan, "spawn")]);
-    const created = (await listProcesses())?.find((proc) => proc.pid === orphan.pid)?.created;
+    const listed = await listProcesses();
+    const created = listed?.find((proc) => proc.pid === orphan.pid)?.created;
     assert.ok(created, "the fake child is in the process list");
+    const stopped = 1 + (listed ?? []).filter((proc) => proc.ppid === orphan.pid).length; // the sweep stops the root and every process the list shows under it (a console host)
     writeFileSync(registry, JSON.stringify({ owner: { pid: owner.pid, created: 1 }, roots: [{ pid: orphan.pid, rootCreated: created, known: [] }] }));
     server = await boot(data); // returns the moment the server says it listens
     assert.equal(alive(orphan.pid!), false, "the leftover was already stopped when the server started listening");
     assert.equal(existsSync(registry), false, "and the registry already handled");
     const log = server.log();
-    assert.ok(log.indexOf("[cleanup] stopped 1 processes left by an earlier server") >= 0 && log.indexOf("[cleanup]") < log.indexOf("127.0.0.1"), `the sweep's line comes before the listening line: ${log.slice(-300)}`);
+    assert.ok(log.indexOf(`[cleanup] stopped ${stopped} processes left by an earlier server`) >= 0 && log.indexOf("[cleanup]") < log.indexOf("127.0.0.1"), `the sweep's line comes before the listening line: ${log.slice(-300)}`);
   } finally {
     for (const child of [owner, orphan]) if (child.exitCode === null && child.signalCode === null) child.kill(); // through the objects this test spawned, never a bare pid
     await server?.stop();

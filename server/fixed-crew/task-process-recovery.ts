@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs";
 import { executionJournal, readJournalSnapshot, saveJournal, type FixedExecution } from "./task-execution.ts";
 import { listProcesses, killPid } from "../leader-common/process-tree.ts";
 import {
-  processRecords, publishEndReceipt, readEndReceipt, treeState, stopRecordedTree, sameRun,
+  processRecords, publishEndReceipt, readEndReceipt, inspectTree, stopRecordedTree, sameRun,
   publishOwnerRelease, readOwnerRelease, type EndReceipt, type RunIdentity, type RecoveryDeps,
 } from "../leader-common/process-receipts.ts";
 
@@ -29,8 +29,8 @@ export function createTaskProcessRecovery(root: string, deps: RecoveryDeps = { l
       if (records.length !== 1) return { state: "unknown", reason: "No unique run-bound process record is available." };
       const list = await deps.list();
       if (!list) return { state: "unknown", reason: "The live process list could not be read." };
-      const state = treeState(records[0], list);
-      if (state === "ended") return { state: "confirmed-ended", receipt: publishEndReceipt(dir, records[0]) };
+      const { state, tree } = inspectTree(records[0], list);
+      if (state === "ended") return { state: "confirmed-ended", receipt: publishEndReceipt(dir, tree) };
       return { state, reason: state === "running" ? "Tracked processes are still running." : "Process ownership could not be confirmed." };
     } catch (error) { return { state: "unknown", reason: (error as Error).message }; }
   }
@@ -40,8 +40,9 @@ export function createTaskProcessRecovery(root: string, deps: RecoveryDeps = { l
     if (receipt) return { state: "confirmed-ended", receipt };
     try {
       const records = processRecords(dir, runIdentity(run));
-      if (records.length !== 1 || !await stopRecordedTree(records[0], deps)) return { state: "unknown", reason: "The tracked process tree has not been confirmed ended." };
-      return { state: "confirmed-ended", receipt: publishEndReceipt(dir, records[0]) };
+      const ended = records.length === 1 ? await stopRecordedTree(records[0], deps) : null;
+      if (!ended) return { state: "unknown", reason: "The tracked process tree has not been confirmed ended." };
+      return { state: "confirmed-ended", receipt: publishEndReceipt(dir, ended) };
     } catch (error) { return { state: "unknown", reason: (error as Error).message }; }
   }
   function reconcileConfirmedEnded(run: FixedExecution): FixedExecution {

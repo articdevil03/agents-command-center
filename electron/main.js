@@ -130,6 +130,11 @@ function closeNow(win) {
   if (!win.isDestroyed()) win.close();
 }
 
+// One stop attempt: a rejection or a throw is an unconfirmed stop, never a reason to quit.
+function confirmedStop(stop) {
+  try { return Promise.resolve(stop()).then((confirmed) => confirmed === true, () => false); } catch { return Promise.resolve(false); }
+}
+const stopConfirmed = () => confirmedStop(stopServer);
 
 function buildMenu() {
   Menu.setApplicationMenu(
@@ -242,6 +247,8 @@ if (!gotLock) {
   // A launch that arrives while this instance is still shutting down loses the lock and quits, so this instance starts the app again once it is gone.
   let relaunchAfterQuit = false;
   app.on("second-instance", () => {
+    // A stop that could not be confirmed keeps the app open: a second launch only brings the warning back and relaunches once the stop is confirmed.
+    if (quitHeld) { relaunchAfterQuit = true; showStopWarning(); return; }
     if (serverStopping && (quitPending || !showingFailure)) { relaunchAfterQuit = true; return; }
     const win = BrowserWindow.getAllWindows()[0];
     if (!win) return;
@@ -256,7 +263,7 @@ if (!gotLock) {
     const win = smokeReadyFile ? null : createWindow();
     if (win) {
       loadPage(win, shellPage(""));
-      win.on("closed", stopServer);
+      win.on("closed", () => { void stopConfirmed(); });
     }
 
     const result = await startServer((reason) => {
@@ -287,11 +294,41 @@ if (!gotLock) {
   });
 
   app.on("window-all-closed", () => {
-    stopServer();
+    void stopConfirmed();
     app.quit();
   });
   let quitReady = false;
   let quitPending = false;
+  let quitHeld = false; // two stop attempts were not confirmed: the app stays open, with its warning, until the owner retries
+  let warningOpen = false;
+  // The warning names the owned server so the owner can end it by hand. It has no parent: by now the app's window is gone.
+  function showStopWarning() {
+    if (warningOpen) return;
+    warningOpen = true;
+    const pid = serverProcess?.pid;
+    Promise.resolve().then(() => dialog.showMessageBox({
+      type: "warning", title: "Command Center", message: "Command Center could not confirm its server has stopped",
+      detail: `The background server (process ${pid ?? "unknown"}) may still be running, so Command Center stays open instead of leaving it behind. Try again, or end that process in Task Manager.`,
+      buttons: ["Try again", "Not now"], defaultId: 0, cancelId: 1, noLink: true,
+    })).then((choice) => choice?.response === 0, () => false).then((retry) => {
+      warningOpen = false;
+      if (retry) runQuitStop(); else quitPending = false; // "Not now": a later quit makes a fresh attempt
+    });
+  }
+  function runQuitStop() {
+    quitPending = true;
+    quitHeld = false;
+    const stopped = confirmedStop(() => stopServer().then((confirmed) => confirmed || stopServer()));
+    if (!sessionEnding) showClosingNoticeUntil(stopped);
+    stopped.then((confirmed) => {
+      // A Windows sign-out or shutdown is never held up by the warning; it never relaunches over an unconfirmed server either.
+      if (!confirmed && !sessionEnding) { quitHeld = true; showStopWarning(); return; }
+      quitReady = true;
+      // A portable build runs from a temp folder that goes away with it: PORTABLE_EXECUTABLE_FILE (set by electron-builder) is the exe to start again.
+      if (confirmed && relaunchAfterQuit) app.relaunch(process.env.PORTABLE_EXECUTABLE_FILE ? { execPath: process.env.PORTABLE_EXECUTABLE_FILE } : undefined);
+      app.quit();
+    });
+  }
   app.on("before-quit", (event) => {
     if (quitReady) return;
     event.preventDefault();
@@ -299,14 +336,6 @@ if (!gotLock) {
     // File > Quit asks the page like a close does; its "close" closes the window, and window-all-closed comes back here to quit.
     const win = BrowserWindow.getAllWindows()[0];
     if (win && closeNeedsAsking(win)) { askBeforeClose(win); return; }
-    quitPending = true;
-    const stopped = stopServer().then((confirmed) => confirmed || stopServer());
-    if (!sessionEnding) showClosingNoticeUntil(stopped);
-    stopped.then(() => {
-      quitReady = true;
-      // A portable build runs from a temp folder that goes away with it: PORTABLE_EXECUTABLE_FILE (set by electron-builder) is the exe to start again.
-      if (relaunchAfterQuit) app.relaunch(process.env.PORTABLE_EXECUTABLE_FILE ? { execPath: process.env.PORTABLE_EXECUTABLE_FILE } : undefined);
-      app.quit();
-    });
+    runQuitStop();
   });
 }

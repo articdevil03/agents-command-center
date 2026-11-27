@@ -13,6 +13,13 @@
       if (!$("setModal").hidden) renderSettings();
       if (message.type === "actionResult") return;
     }
+    // A refused preference write: only the request that is still the key's newest rolls it back (see saveClientPref); the toast says why either way.
+    if (message.type === "error" && (message.action === "updateClientPref" || message.action === "setClientPref")) {
+      const rolledBack = refusePrefRequest(message);
+      showToast(message.message ?? "That setting was not saved");
+      if (rolledBack) repaintPrefControls();
+      return;
+    }
     if ((message.type === "actionResult" || message.type === "error") && typeof message.requestId === "string" && message.action !== "answerApproval") {
       retireAction({ requestId: message.requestId, status: message.type === "error" ? "failed" : "done", message: message.type === "error" ? message.message ?? "Failed" : "Done" });
     }
@@ -51,13 +58,10 @@
         ...(cli === "claude" ? (inventory.plugins ?? []).map((name) => `plugin-remove-${name}`) : []),
       ]));
       for (const key of settingsActionResults.keys()) if ((key.startsWith("mcp-remove-") || key.startsWith("plugin-remove-")) && !removalKeys.has(key)) settingsActionResults.delete(key);
-      for (const [key, value] of clientPrefOverrides) {
-        const actual = message.clientPrefs?.[key];
-        if (JSON.stringify(actual) === JSON.stringify(value)) clientPrefOverrides.delete(key);
-      }
+      settlePrefOverrides(message.clientPrefs);
       applyServerLooks();
       rebaseRunOutput(message);
-      $("setBody").querySelectorAll("[data-setting]").forEach((button) => button.setAttribute("aria-checked", String(settingValue(button.dataset.setting))));
+      paintSettingSwitches();
       addStateNotices(message);
       newApprovalRequests(previous, message);
       settleConfirmedActions(); cliLoginUi?.onState();

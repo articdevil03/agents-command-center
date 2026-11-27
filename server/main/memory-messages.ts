@@ -38,8 +38,8 @@ const draftIds = createDraftIds();
 const draftScope = (tabId: string) => `${dataRoot}
 ${tabId}`;
 function addNoteOnce(store: ReturnType<typeof memoryStoreFor>, tabId: string, expectedRevision: number, message: Record<string, any>) {
-  const { draftId } = message, known = draftId === undefined ? undefined : draftIds.find(draftScope(tabId), draftId);
-  if (known !== undefined) {
+  const { draftId } = message, remembered = draftId === undefined ? undefined : draftIds.find(draftScope(tabId), draftId), known = remembered?.noteId;
+  if (remembered !== undefined && known !== undefined) {
     // Whatever the answer for a draft the server already saved (same text, newer text, or a refusal), it names that note: the page keeps the draft as an edit of it.
     try {
       const current = store.read(tabId);
@@ -49,14 +49,19 @@ function addNoteOnce(store: ReturnType<typeof memoryStoreFor>, tabId: string, ex
       // The same draft sent again with other text (the owner kept typing after a lost answer): that text is applied to the SAME note, never dropped and never a second note.
       const value = validateNoteInput(message.note);
       if (stored.title === value.title && stored.body === value.body) return { revision: current.memory.revision, already: true, noteId: known };
-      return { revision: store.editNote(tabId, current.memory.revision, known, value).revision, updated: true, noteId: known };
+      // Changed text applies only when the sender saw the current notes, or nothing but this draft's own last save happened since (its answer was lost).
+      // Otherwise another window changed the notes in between: the sender's revision goes to the store, which refuses it as stale.
+      const nothingElseChanged = expectedRevision === current.memory.revision || current.memory.revision === remembered.revision;
+      const saved = store.editNote(tabId, nothingElseChanged ? current.memory.revision : expectedRevision, known, value);
+      draftIds.remember(draftScope(tabId), draftId, known, saved.revision);
+      return { revision: saved.revision, updated: true, noteId: known };
     } catch (error) {
       const stillThere = (() => { try { const read = store.read(tabId); return read.available && read.memory.notes.some((note) => note.id === known); } catch { return false; } })();
       throw stillThere ? Object.assign(error instanceof Error ? error : new Error(String(error)), { noteId: known }) : error;
     }
   }
   const saved = store.addNote(tabId, expectedRevision, message.note);
-  if (draftId !== undefined) draftIds.remember(draftScope(tabId), draftId, saved.notes[saved.notes.length - 1].id);
+  if (draftId !== undefined) draftIds.remember(draftScope(tabId), draftId, saved.notes[saved.notes.length - 1].id, saved.revision);
   return { revision: saved.revision, noteId: saved.notes[saved.notes.length - 1].id };
 }
 // An edit that already equals the stored note is done: the first send was applied and only its answer was lost. Anything else keeps the stale refusal.

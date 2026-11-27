@@ -39,18 +39,30 @@
     if (lowerSection === "changes") renderChanges();
     else if (lowerSection === "notes") renderNotes();
   }
+  // What git measured about the branch's tracking branch. Only a tracking branch confirmed equal says Up to date; a payload with no upstream state says it is unavailable.
+  function remoteState(changes) {
+    const count = (value) => Math.max(0, Number(value) || 0), plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    if (changes.upstream === "none") return { text: "No upstream branch set. Nothing to compare with.", ok: false };
+    if (changes.upstream === "gone") return { text: "Upstream branch is gone", ok: false };
+    if (changes.upstream !== "present") return { text: "Remote status unavailable", ok: false };
+    const ahead = count(changes.ahead), behind = count(changes.behind);
+    if (ahead && behind) return { text: `${plural(ahead, "commit")} not pushed · ${behind} behind (diverged)`, ok: false };
+    if (ahead) return { text: `${plural(ahead, "commit")} not pushed`, ok: false };
+    if (behind) return { text: `${plural(behind, "commit")} behind`, ok: false };
+    return { text: "Up to date", ok: true };
+  }
   function renderChanges() {
     const tab = currentTab(); const changes = tab?.changes;
-    if (!tab || !changes) { $("lowerBody").innerHTML = '<p class="faint" style="margin:0">Git status is unavailable right now. It is read again when a run finishes or you open this tab.</p>'; return; }
+    if (!tab || !changes) { $("lowerBody").innerHTML = '<p class="faint" data-change-unavailable style="margin:0">Git status is unavailable right now. It is read again when a run finishes or you open this tab.</p>'; return; }
     if (!changes.repo) { $("lowerBody").innerHTML = `<div class="kv"><span>Folder</span><span class="path" title="${esc(tab.folder)}">${esc(tab.folder)}</span></div><p class="change-empty faint" data-change-not-repo style="margin:0">Not a git repository. This folder has no commits or uncommitted files to show.</p>`; return; }
     const files = Array.isArray(changes.uncommittedFiles) ? changes.uncommittedFiles : [];
-    const ahead = Math.max(0, Number(changes.ahead) || 0), behind = Math.max(0, Number(changes.behind) || 0);
-    const hash = changes.lastCommit?.hash ?? "No commit recorded";
-    const remote = `${ahead ? `${ahead} commit${ahead === 1 ? "" : "s"} not pushed` : "Up to date"}${behind ? ` · ${behind} behind` : ""}`;
+    const remote = remoteState(changes);
+    // Only an explicit null (the server saw an unborn branch) says no commit exists; a failed lookup or a payload with no lastCommit field is unavailable.
+    const hash = changes.lastCommit === null ? "No commit recorded" : changes.lastCommit?.hash ?? "Last commit unavailable right now";
     const rows = [
       `<div class="kv" data-change-row="branch"><span>Branch</span><span class="mono" title="${esc(changes.branch ?? "Unknown")}">${esc(changes.branch ?? "Unknown")}</span></div>`,
       `<div class="kv" data-change-row="commit"><span>Last commit</span><span class="mono" title="${esc(`${hash}${changes.lastCommit?.subject ? ` ${changes.lastCommit.subject}` : ""}`)}">${esc(hash)}</span></div>`,
-      `<div class="kv" data-change-row="remote"><span>Remote</span><span style="color:${ahead ? "var(--warn-text)" : "var(--working-text)"}">${esc(remote)}</span></div>`,
+      `<div class="kv" data-change-row="remote"><span>Remote</span><span style="color:${remote.ok ? "var(--working-text)" : "var(--warn-text)"}">${esc(remote.text)}</span></div>`,
       `<div class="kv" data-change-row="files"><span>Not committed</span><span class="mono change-count" style="color:${files.length ? "var(--warn-text)" : "var(--text-2)"}">${files.length} file${files.length === 1 ? "" : "s"}</span></div>`,
     ];
     const fileList = files.length ? `<div class="fl changes-files" data-change-file-list>${files.map((file) => {

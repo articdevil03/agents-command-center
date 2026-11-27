@@ -49,6 +49,55 @@ test("MM fix7 R1: a draft whose note was deleted meanwhile is still the plain re
   assert.deepEqual(notes(x), []);
 });
 
+// ---- R1 across windows: the retry never overwrites what another window saved in between ----
+const second = (x: Rig) => {
+  const ws = connect(x.f); let n = 0;
+  return { ws, send: async (type: string, extra: Record<string, unknown>) => { const requestId = `fx7-b-${++n}`; ws.message({ type, requestId, tabId: TAB, ...extra }); await tick(8); return ws.messages.findLast((m: any) => m.requestId === requestId); } };
+};
+const stored = (x: Rig) => notes(x).map((n) => [n.title, n.body]);
+test("MM fix7 R1c: another window edited the note after the draft was saved: a changed retry with the stale revision is refused (noteId kept) and that edit survives", async (t) => {
+  const x = await rig(t), b = second(x);
+  const sent = x.revision(); await add(x, sent, "draft-win", { title: "A", body: "from window one" });
+  const id = notes(x)[0].id;
+  const other = await b.send("editMemoryNote", { expectedRevision: x.revision(), noteId: id, note: { title: "A", body: "from window two" } });
+  assert.equal(other.ok, true, JSON.stringify(other));
+  const afterOther = x.revision();
+  const retry = await add(x, sent, "draft-win", { title: "A", body: "late text of window one" });
+  assert.equal(retry.type, "error", JSON.stringify(retry)); assert.match(retry.message, /changed since you opened/); assert.equal(retry.noteId, id, "the refusal still names the note");
+  assert.deepEqual(stored(x), [["A", "from window two"]], "the other window's edit is kept"); assert.equal(x.revision(), afterOther, "nothing was written");
+});
+test("MM fix7 R1d: repeated changed retries after a lost reply each update the same note (the remembered save revision moves with every success)", async (t) => {
+  const x = await rig(t), sent = x.revision();
+  await add(x, sent, "draft-rep", { title: "A", body: "one" });
+  const id = notes(x)[0].id;
+  for (const body of ["two", "three", "four"]) {
+    const retry = await add(x, sent, "draft-rep", { title: "A", body });
+    assert.equal(retry.ok, true, `${body}: ${JSON.stringify(retry)}`); assert.equal(retry.updated, true); assert.equal(retry.noteId, id);
+  }
+  assert.deepEqual(stored(x), [["A", "four"]], "one note holds the last text");
+  assert.equal(x.revision(), sent + 4, "one add and three edits");
+});
+test("MM fix7 R1e: after another window's edit, a retry that carries the CURRENT revision applies its text, and a same-text retry stays a no-op success", async (t) => {
+  const x = await rig(t), b = second(x), sent = x.revision();
+  await add(x, sent, "draft-fresh", { title: "A", body: "mine" });
+  const id = notes(x)[0].id;
+  await b.send("editMemoryNote", { expectedRevision: x.revision(), noteId: id, note: { title: "A", body: "theirs" } });
+  const same = await add(x, sent, "draft-fresh", { title: "A", body: "theirs" }), before = x.revision();
+  assert.equal(same.ok, true, JSON.stringify(same)); assert.equal(same.already, true); assert.equal(x.revision(), before, "same text changes nothing");
+  const fresh = await add(x, x.revision(), "draft-fresh", { title: "A", body: "decided after reading theirs" });
+  assert.equal(fresh.ok, true, JSON.stringify(fresh)); assert.equal(fresh.updated, true);
+  assert.deepEqual(stored(x), [["A", "decided after reading theirs"]]);
+  const stale = await add(x, sent, "draft-fresh", { title: "A", body: "one more late text" });
+  assert.equal(stale.ok, true, "the retry of a lost reply after the fresh save still works: nothing else changed since");
+});
+test("MM fix7 R1f: the other window deletes the note, then a changed retry with its stale revision is the plain refusal and nothing comes back", async (t) => {
+  const x = await rig(t), b = second(x), sent = x.revision();
+  await add(x, sent, "draft-del", { title: "A", body: "one" });
+  await b.send("deleteMemoryNote", { expectedRevision: x.revision(), noteId: notes(x)[0].id });
+  const retry = await add(x, sent, "draft-del", { title: "A", body: "two" });
+  assert.equal(retry.type, "error"); assert.equal(retry.message, "That note was already added and then removed."); assert.deepEqual(notes(x), []);
+});
+
 // ---- R3 ----
 const WU = ["C:", "Users"].join("\\");
 const SECRET = WU + "\\private-owner\\AppData\\command-center\\config\\memory\\tab-alpha-dev.json";

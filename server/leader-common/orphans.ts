@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { TreeDeps } from "./process-tree.ts";
-import { publishEndReceipt, stopRecordedTree, validRecord, type ProcessRecord } from "./process-receipts.ts";
+import { publishEndReceipt, stopRecordedTree, inspectTree, killEach, killOrder, validRecord, type ProcessRecord } from "./process-receipts.ts";
 import { SWEEP_CAP_MS } from "./types.ts";
 
 export type RegistryFile = { owner: { pid: number; created: number | null }; roots: ProcessRecord[] };
@@ -38,45 +38,67 @@ export function reportStartupSweep(swept: SweepResult, capMs: number, log: (line
   if (swept.finished) return;
   swept.late.then((final) => { for (const line of describeStartupSweep({ ...final, finished: true }, capMs, swept.killed)) log(line); }, (err) => log(`Orphan sweep failed: ${describe(err)}`));
 }
+type Registry = { kind: "gone" } | { kind: "damaged" } | { kind: "unreadable" } | { kind: "malformed" } | { kind: "body"; body: RegistryFile };
+// Damaged JSON is the one deliberate removal. A file that cannot be read, or parses to the wrong shape, is evidence that is kept and reported.
+function readRegistry(file: string): Registry {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "gone" } : { kind: "unreadable" }; }
+  let body: RegistryFile;
+  try { body = JSON.parse(text) as RegistryFile; } catch { return { kind: "damaged" }; }
+  const owner = body?.owner as { pid?: unknown; created?: unknown } | undefined;
+  const wellFormed = body !== null && typeof body === "object" && owner !== null && typeof owner === "object" && Number.isSafeInteger(owner.pid)
+    && (owner.created === null || typeof owner.created === "number") && Array.isArray(body.roots)
+    && body.roots.every((root) => root !== null && typeof root === "object");
+  return wellFormed ? { kind: "body", body } : { kind: "malformed" };
+}
 async function sweepFiles(deps: Pick<TreeDeps, "list" | "kill" | "registryDir">, result: SweepCounts): Promise<void> {
   const dir = deps.registryDir?.();
   if (!dir) return;
   let names: string[];
-  try { names = readdirSync(dir).filter((name) => REGISTRY_FILE.test(name)); } catch { return; }
+  try { names = readdirSync(dir).filter((name) => REGISTRY_FILE.test(name)); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") result.unchecked = true; return; } // no logs folder yet is nothing to sweep
   if (!names.length) return;
   const list = await deps.list();
   if (!list) { result.unchecked = true; return; }
   const alive = new Map(list.map((proc) => [proc.pid, proc.created]));
+  const removeFile = (file: string): void => {
+    try { unlinkSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") result.unchecked = true; } // a locked file is reported and retried at the next start
+  };
   // Every file's kills run at once, so one hung kill does not queue the others behind it.
   await Promise.all(names.map(async (name) => {
     const file = join(dir, name);
-    let body: RegistryFile | null = null;
-    try { body = JSON.parse(readFileSync(file, "utf8")) as RegistryFile; } catch { /* unreadable: removed below */ }
-    if (body && Number.isSafeInteger(body.owner?.pid)) {
-      const ownerCreated = alive.get(body.owner.pid);
-      const ownerAlive = body.owner.pid === process.pid && (body.owner.created === null || ownerCreated === undefined)
-        || ownerCreated !== undefined && (body.owner.created === null || Math.abs(ownerCreated - body.owner.created) < 2_000);
-      if (ownerAlive) return;
-      if (!Array.isArray(body.roots)) { result.unchecked = true; return; }
-      for (const root of body.roots.filter((root) => root.run)) {
-        if (!validRecord(root)) { result.unchecked = true; return; }
-        // Publishing first keeps the recovery brake on if the disk write fails.
-        const ended = await stopRecordedTree(root, { ...deps, kill: async (pid) => {
-          result.checked++; const killed = await deps.kill(pid); if (killed) result.killed++; return killed;
-        } });
-        if (!ended) { result.unchecked = true; return; }
-        try { publishEndReceipt(dir, root); } catch { result.unchecked = true; return; }
-      }
-      const targets: number[] = [];
-      for (const root of body.roots.filter((root) => !root.run)) {
-        if (Number.isSafeInteger(root?.pid) && root.rootCreated !== null && alive.get(root.pid) === root.rootCreated) targets.push(root.pid);
-        for (const entry of Array.isArray(root?.known) ? root.known : []) if (Array.isArray(entry) && alive.get(entry[0]) === entry[1]) targets.push(entry[0]);
-      }
-      result.checked += targets.length;
-      const killed = await Promise.all(targets.map((pid) => deps.kill(pid)));
-      result.killed += killed.filter(Boolean).length;
-      if (!killed.every(Boolean)) return; // a failed kill keeps the file, so the next start retries
+    const read = readRegistry(file);
+    if (read.kind === "gone") return;
+    if (read.kind === "unreadable" || read.kind === "malformed") { result.unchecked = true; return; }
+    if (read.kind === "damaged") { removeFile(file); return; }
+    const { body } = read;
+    const ownerCreated = alive.get(body.owner.pid);
+    const ownerAlive = body.owner.pid === process.pid && (body.owner.created === null || ownerCreated === undefined)
+      || ownerCreated !== undefined && (body.owner.created === null || Math.abs(ownerCreated - body.owner.created) < 2_000);
+    if (ownerAlive) return;
+    if (!body.roots.every((root) => validRecord(root))) { result.unchecked = true; return; }
+    for (const root of body.roots.filter((root) => root.run)) {
+      // Publishing first keeps the recovery brake on if the disk write fails.
+      const ended = await stopRecordedTree(root, { ...deps, kill: async (pid) => {
+        result.checked++; const killed = await deps.kill(pid); if (killed) result.killed++; return killed;
+      } });
+      if (!ended) { result.unchecked = true; return; }
+      try { publishEndReceipt(dir, ended); } catch { result.unchecked = true; return; }
     }
-    try { unlinkSync(file); } catch { /* a locked file is retried at the next start */ }
+    // Leaders (no run) are held to the same standard as run roots: decided from a fresh list, an unknown tree is kept and reported, and the file goes
+    // only after a list read after the last kill shows the tree ended.
+    const counted = { list: deps.list, kill: async (pid: number) => { result.checked++; const killed = await deps.kill(pid); if (killed) result.killed++; return killed; } };
+    for (const root of body.roots.filter((root) => !root.run)) {
+      const now = await deps.list();
+      if (!now) { result.unchecked = true; return; }
+      const decided = inspectTree(root, now);
+      if (decided.state === "unknown") { result.unchecked = true; return; }
+      // One at a time, deepest first, each after a fresh identity check: killing a root also ends its children, and a pid that changed hands is never killed.
+      if ((await killEach(killOrder(decided.live, now), counted)).includes(false)) { result.unchecked = true; return; } // a failed kill keeps the file, so the next start retries
+      const after = await deps.list();
+      if (!after || inspectTree(decided.tree, after).state !== "ended") { result.unchecked = true; return; }
+    }
+    removeFile(file);
   }));
 }

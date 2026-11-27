@@ -30,8 +30,13 @@ async function readRequest(req: IncomingMessage): Promise<Parsed> {
 
 const workspaceTabIds = (): string[] => workspaces.projects.flatMap((project) => project.tabs.map((tab) => tab.id));
 const tabName = (tabId: string): string | undefined => workspaces.projects.flatMap((project) => project.tabs).find((tab) => tab.id === tabId)?.name;
-// What the zip leaves out, as plain phrases for the page: URI-encoded JSON in one header, at most 10 phrases of 200 characters.
-export const leftOutHeader = (leftOut: string[]): string => encodeURIComponent(JSON.stringify(leftOut.slice(0, 10).map((line) => line.slice(0, 200))));
+// What the zip leaves out, as plain phrases for the page: URI-encoded JSON in one header, at most 10 phrases of 200 characters. Above ten,
+// nine names and "and N more" (N = total minus nine), so the count the owner reads is the real one.
+const MAX_LEFT_OUT = 10;
+export const leftOutHeader = (leftOut: string[]): string => {
+  const shown = leftOut.length > MAX_LEFT_OUT ? [...leftOut.slice(0, MAX_LEFT_OUT - 1), `and ${leftOut.length - (MAX_LEFT_OUT - 1)} more`] : leftOut;
+  return encodeURIComponent(JSON.stringify(shown.map((line) => line.slice(0, 200))));
+};
 const fail = (res: ServerResponse, status: number, reason: string): void => {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify({ error: reason }));

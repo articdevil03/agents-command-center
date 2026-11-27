@@ -179,7 +179,7 @@ test("Stop all: the toasts say what was asked, what the server accepted, and how
   await u.open();
   u.api.stopAll(); u.api.onMessage({ type: "stopAllAccepted" });
   u.api.onMessage(u.state({ runs: [{ ...u.run("r1"), status: "stopped" }, u.run("r2")] }, { launchSafety: { notices: [], uncertain: [{ seatKey: "t1.coder", runId: "r2", pid: 99 }] } }));
-  assert.equal(toast(u), "Stop all: 1 run exited, 1 not confirmed and may still be running. Needs you has Try again and Release");
+  assert.equal(toast(u), "Stop all: 1 run exited, 1 not confirmed and may still be running. Open Needs you to check recovery");
   assert.equal(activityTexts(u)[0], "Stop all: 1 run exited, 1 not confirmed");
   // Nothing was working: accepted at once and said so.
   const n = pageHarness();

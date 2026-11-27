@@ -7,6 +7,22 @@ import { packAFix15Mutations, packAFix15Repoint } from "./mutations/pack-a-fix15
 import { packAFix14Mutations, packAFix14Repoint } from "./mutations/pack-a-fix14.mjs";
 import { packAFix13Mutations, packAFix13Repoint } from "./mutations/pack-a-fix13.mjs";
 import { packAFix1Repoints } from "./mutations/pack-a-fix1.mjs";
+import { afRecoveryMutations } from "./mutations/af-recovery.mjs";
+import { afShippingMutations } from "./mutations/af-shipping.mjs";
+import { afWindowsMutations } from "./mutations/af-windows.mjs";
+import { afPlanMutations } from "./mutations/af-plan.mjs";
+import { afGitPanelMutations } from "./mutations/af-git-panel.mjs";
+import { afMemoryExportMutations } from "./mutations/af-memory-export.mjs";
+import { afPageMutations } from "./mutations/af-page.mjs";
+import { afElectronMutations } from "./mutations/af-electron.mjs";
+import { afScanMutations } from "./mutations/af-scan.mjs";
+import { afRepoint } from "./mutations/af-repoints.mjs";
+import { afRepoint2 } from "./mutations/af-repoints2.mjs";
+import { afRepoint3 } from "./mutations/af-repoints3.mjs";
+import { afRound2bMutations } from "./mutations/af-round2b.mjs";
+import { afRound2cMutations } from "./mutations/af-round2c.mjs";
+import { afRound2ProcMutations } from "./mutations/af-round2-proc.mjs";
+import { afRound2MiscMutations } from "./mutations/af-round2-misc.mjs";
 import { isMain } from "./is-main.mjs";
 import { tempLeakMutations } from "./mutations/temp-leak.mjs";
 import { packASchemaGatesMutations } from "./mutations/pack-a-schema-gates.mjs";
@@ -218,7 +234,20 @@ export const mutations = [
   ...pack29OpenCodeKeyMutations,
   ...pack29OpenCodeUiMutations,
   ...pack29OpenCodeModelsMutations,
-].map((row) => packAFix15Repoint(packAFix14Repoint(packAFix13Repoint(packAFix12Repoint(packAFix10Repoint(packAFix9Repoint(packAFix8Repoint(packAFix6Repoint(packAFix1Repoints[row[0]] ?? row))))))))).map(packA3Repoint).map(packBRepoint);
+  ...afRecoveryMutations,
+  ...afShippingMutations,
+  ...afWindowsMutations,
+  ...afPlanMutations,
+  ...afGitPanelMutations,
+  ...afMemoryExportMutations,
+  ...afPageMutations,
+  ...afElectronMutations,
+  ...afScanMutations,
+  ...afRound2ProcMutations,
+  ...afRound2MiscMutations,
+  ...afRound2bMutations,
+  ...afRound2cMutations,
+].map((row) => packAFix15Repoint(packAFix14Repoint(packAFix13Repoint(packAFix12Repoint(packAFix10Repoint(packAFix9Repoint(packAFix8Repoint(packAFix6Repoint(packAFix1Repoints[row[0]] ?? row))))))))).map(packA3Repoint).map(packBRepoint).map(afRepoint).map(afRepoint2).map(afRepoint3);
 
 // Behaviour a mutation exists for but that no test at HEAD would fail on yet. Each entry is [name, file, from, to, why no test]. The sweep does not
 // run them (it would report "mutation survived"); test/tooling-catalogue.test.ts still requires every target to exist once, so they cannot go stale. Move an

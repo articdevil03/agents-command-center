@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createMemoryExportFlow, exportFileName, parseExportRequest, senderIsAppMainFrame } from "../electron/memory-export.js";
 import { scratchDir } from "./temp-root.ts";
 import { readyShell } from "./electron-helpers.ts";
+import { leftOutHeader } from "../server/main/memory-export.ts";
 
 // The flow runs with fakes at every outside edge (dialog, fetch, window). Only the file system is real, inside one scratch folder, so
 // exclusive creation, partial-file removal and "no temp files" are proven on real files. No native dialog is ever opened.
@@ -212,4 +213,19 @@ test("MM electron export: main.js registers the channel behind the main-window g
   assert.match(preload, /canSaveMemoryExport: true/);
   assert.equal(preload.match(/cc:save-memory-export/g)?.length, 1);
   assert.equal(existsSync(join(scratchDir("cc-mm3-none-"), "x")), false);
+});
+
+test("MM electron export F16: the bounded decoder passes nine names plus 'and N more' through, for 0, 1, 9, 10, 11 and 24 omissions", async () => {
+  const names = (count: number) => Array.from({ length: count }, (_, i) => `the handover for Tab ${i + 1}, it could not be read`);
+  const expected = (count: number) => (count > 10 ? [...names(count).slice(0, 9), `and ${count - 9} more`] : names(count));
+  for (const count of [0, 1, 9, 10, 11, 24]) {
+    const r = rig({ fetch: async () => ({ ...zipResponse(), headers: { get: (name: string) => (name === "x-memory-export-left-out" ? leftOutHeader(names(count)) : null) } }) });
+    r.deps.dialog.showSaveDialog = async () => ({ canceled: false, filePath: join(r.dir, `left-${count}.zip`) });
+    const result = await r.flow(r.own(), { all: true });
+    assert.equal(result.ok, true, `${count} omissions`);
+    if (count === 0) assert.deepEqual(result, { ok: true, name: "left-0.zip" }, "no omissions: the plain result");
+    else assert.deepEqual(result, { ok: true, name: `left-${count}.zip`, leftOut: expected(count) }, `${count} omissions reach the page result as sent`);
+    assert.ok((result.leftOut ?? []).length <= 10, "never more than ten phrases");
+    assert.deepEqual(readFileSync(join(r.dir, `left-${count}.zip`)), ZIP, "the zip itself is written exclusively and unchanged");
+  }
 });

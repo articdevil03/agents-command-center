@@ -79,7 +79,7 @@ export async function run4Fixture(t: { after: (fn: () => any) => void }, overrid
     if (plan.shipping.length) {
       let commits = 0;
       controls.git((_folder: string, args: string[]) => {
-        if (args[0] === "rev-parse") return args[1] === "--is-inside-work-tree" ? "true" : String.fromCharCode(97 + commits).repeat(40);
+        if (args[0] === "rev-parse") return args[1] === "--is-inside-work-tree" ? "true" : args[1] === "--show-prefix" ? "" : String.fromCharCode(97 + commits).repeat(40);
         if (args[0] === "status") return " M owned.txt\0";
         if (args[0] === "commit") { commits++; return "committed"; }
         if (args[0] === "diff-tree") return "owned.txt\0";

@@ -32,10 +32,9 @@
     }));
     body.querySelectorAll("[data-setting]").forEach((button) => button.addEventListener("click", () => {
       const key = button.dataset.setting; const next = button.getAttribute("aria-checked") !== "true";
-      if (send({ type: "updateClientPref", key, value: next })) {
-        clientPrefOverrides.set(key, next);
+      if (saveClientPref(key, next)) {
         if (key === "bellEnabled") renderSoundButton();
-        if (key === "notificationsEnabled" && next && "Notification" in window && Notification.permission === "default") Promise.resolve(Notification.requestPermission()).then(() => { if (!$("setModal").hidden) renderSettings(); }).catch(() => {});
+        if (key === "notificationsEnabled" && next && pref(key, true) === true && "Notification" in window && Notification.permission === "default") Promise.resolve(Notification.requestPermission()).then(() => { if (!$("setModal").hidden) renderSettings(); }).catch(() => {});
       }
       renderSettings(); body.querySelector(`[data-setting="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
     }));

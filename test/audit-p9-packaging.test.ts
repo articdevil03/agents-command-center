@@ -40,7 +40,8 @@ for (const entry of ["config/.seed-anything", "config/.seed-other/settings.json"
     if (scanner === "scanFiles") assert.ok([...scanFiles([{ path: entry, bytes: Buffer.from("clean") }], [])].some((hit) => hit.includes(entry) && hit.includes("forbidden config")));
     const patterns = process.env.CC_EXPORT_PATTERNS;
     try {
-      process.env.CC_EXPORT_PATTERNS = join(f.dir, "absent-patterns");
+      // An explicitly named list must exist (a missing one is refused, see below); a list with an unrelated word still reaches the config rule.
+      process.env.CC_EXPORT_PATTERNS = f.put("other-patterns", "unrelated-p9-word\n");
       if (scanner === "scanPackaged") await assert.rejects(installer.scanPackaged(app), /config seed allow-list/);
     } finally {
       if (patterns === undefined) delete process.env.CC_EXPORT_PATTERNS; else process.env.CC_EXPORT_PATTERNS = patterns;
@@ -191,4 +192,130 @@ test('P9 runtime record rejects each forged field independently', (t) => {
   }
   writeFileSync(file, JSON.stringify(valid));
   assert.deepEqual(installer.assertRuntimeProofRecord(file, artifact, 'current', start), valid);
+});
+
+
+// Audit round 2, finding 6(a): the installer's own refusals and top-level listing never print a packaged name that holds a private word.
+const CANARY = ["quartz", "platypus"].join("");
+const SCRIPT_URL = JSON.stringify(pathToFileURL(resolve("scripts/dist-installer.mjs")).href);
+const refusalRun = (app, list) => child(["--input-type=module", "-e", `import { assertPackageClean } from ${SCRIPT_URL}; try { assertPackageClean(${JSON.stringify(app)}); console.log("no refusal"); } catch (error) { console.error(error.message); process.exit(3); }`], { env: { ...process.env, CC_EXPORT_PATTERNS: list } });
+
+test("P9 installer refusal names no packaged config file holding the private word, and keeps its rule and exit", (t) => {
+  const f = fixture(t), list = f.put("list/patterns.txt", CANARY + "\n");
+  for (let n = 0; n < 50; n++) f.put(`app/${n}.txt`, "clean");
+  f.put(`app/config/${CANARY}.json`, "clean");
+  const run = refusalRun(join(f.dir, "app"), list);
+  assert.equal(run.status, 3, run.output);
+  assert.match(run.output, /forbidden entry <file #\d+, name withheld> \(config seed allow-list\)/);
+  assert.equal(run.output.toLowerCase().includes(CANARY), false, "the private word reached stdout or stderr");
+});
+
+test("P9 installer top-level listing prints no packaged name holding the private word", (t) => {
+  const f = fixture(t), list = f.put("list/patterns.txt", CANARY + "\n");
+  for (let n = 0; n < 50; n++) f.put(`app/${n}.txt`, "clean");
+  f.put(`app/${CANARY}-dir/x.txt`, "clean");
+  const run = refusalRun(join(f.dir, "app"), list);
+  assert.equal(run.status, 0, run.output);
+  assert.match(run.output, /resources\/app top level: .*<entry #\d+, name withheld>/);
+  assert.equal(run.output.toLowerCase().includes(CANARY), false, "the top-level listing printed the private word");
+});
+
+test("P9 installer with an unreadable pattern file prints its code and no name", (t) => {
+  const f = fixture(t), unreadable = join(f.dir, `${CANARY}-list`);
+  mkdirSync(unreadable);
+  for (let n = 0; n < 50; n++) f.put(`app/${n}.txt`, "clean");
+  const run = refusalRun(join(f.dir, "app"), unreadable);
+  assert.equal(run.status, 3, run.output);
+  assert.match(run.output, /the pattern file cannot be read \(EISDIR\)/);
+  assert.equal(run.output.toLowerCase().includes(CANARY), false, "the private word reached stdout or stderr");
+});
+
+test("P9 stage cleanup refusal of a linked entry names no entry holding the private word", (t) => {
+  const f = fixture(t), list = f.put("list/patterns.txt", CANARY + "\n"), stage = join(f.dir, "stage"), target = join(f.dir, "target");
+  mkdirSync(stage); mkdirSync(target);
+  const link = join(stage, CANARY + "-link");
+  symlinkSync(target, link, "junction");
+  const previous = process.env.CC_EXPORT_PATTERNS;
+  try {
+    process.env.CC_EXPORT_PATTERNS = list;
+    assert.throws(() => installer.removeOwnedTree(stage), (error) => /refusing linked cleanup: <cleanup entry #\d+, name withheld>/.test(error.message) && !error.message.toLowerCase().includes(CANARY));
+  } finally {
+    if (previous === undefined) delete process.env.CC_EXPORT_PATTERNS; else process.env.CC_EXPORT_PATTERNS = previous;
+    rmdirSync(link);
+  }
+});
+
+// Audit round 3: the label of a cleanup entry is hidden ONLY because of the private word list. The stage is a fake path outside the profile folder
+// (the real file system is patched in the child, nothing is created), and a control run with an unrelated list proves the built-in rules do not hide it.
+const FS_URL = JSON.stringify(pathToFileURL(resolve("scripts/dist-installer.mjs")).href);
+const cleanupRun = (list: string) => child(["--input-type=module", "-e", `import fs from "node:fs"; import { join } from "node:path"; import { syncBuiltinESMExports } from "node:module";
+const dir = "Z:/fake-stage", name = ${JSON.stringify(CANARY + "-link")}, link = join(dir, name), real = { e: fs.existsSync, l: fs.lstatSync, r: fs.readdirSync };
+fs.existsSync = (p) => p === dir || real.e(p);
+fs.lstatSync = (p, ...a) => p === dir ? { isSymbolicLink: () => false, isDirectory: () => true } : p === link ? { isSymbolicLink: () => true, isDirectory: () => false } : real.l(p, ...a);
+fs.readdirSync = (p, ...a) => p === dir ? [name] : real.r(p, ...a);
+syncBuiltinESMExports();
+const { removeOwnedTree } = await import(${FS_URL});
+try { removeOwnedTree(dir); console.log("no refusal"); } catch (error) { console.error(error.message); process.exit(3); }`], { env: { ...process.env, CC_EXPORT_PATTERNS: list } });
+
+test("P9 cleanup entry label is hidden only by the private word list", (t) => {
+  const f = fixture(t), control = cleanupRun(f.put("list/control.txt", "unrelatedword\n")), real = cleanupRun(f.put("list/patterns.txt", CANARY + "\n"));
+  assert.equal(control.status, 3, control.output);
+  assert.equal(control.output.toLowerCase().includes(CANARY), true, "control: the built-in rules alone do not hide this name");
+  assert.equal(real.status, 3, real.output);
+  assert.match(real.output, /refusing linked cleanup: <cleanup entry #\d+, name withheld>/);
+  assert.equal(real.output.toLowerCase().includes(CANARY), false, "the private word reached stdout or stderr");
+});
+
+// Audit round 3: installer failures always say which step failed, never print a path or a raw message, and keep a non-zero exit.
+const GOOD_BUILDER = `import {mkdirSync,writeFileSync} from 'node:fs'; import {join} from 'node:path';
+const stage=process.env.CC_INSTALLER_STAGE; mkdirSync(join(stage,'win-unpacked/resources/app'),{recursive:true});
+writeFileSync(join(stage,'win-unpacked/Command Center.exe'),'runtime');
+for(let n=0;n<50;n++)writeFileSync(join(stage,'win-unpacked/resources/app',n+'.txt'),'clean');
+if(process.env.CC_TEST_CANARY_DIR)mkdirSync(join(stage,'win-unpacked/resources/app',process.env.CC_TEST_CANARY_DIR));
+writeFileSync(join(stage,process.env.CC_INSTALLER_ARTIFACT),'candidate');`;
+const GOOD_PROOF = `import {readFileSync,writeFileSync} from 'node:fs'; import {createHash} from 'node:crypto'; const now=Date.now();
+writeFileSync(process.env.CC_RUNTIME_PROOF_RECORD,JSON.stringify({proof:'pack29-runtime',runId:process.env.CC_RUNTIME_PROOF_RUN_ID,artifactSha256:createHash('sha256').update(readFileSync(process.env.CC_RUNTIME_PROOF_ARTIFACT)).digest('hex'),startedAt:now,endedAt:now,checksRun:7}));`;
+function installerRun(f, { patterns, fault = "", canaryDir = "" }) {
+  const artifact = `Command Center Setup ${pkg.version}.exe`;
+  f.put(`installers/${artifact}`, "previous");
+  const preload = f.put("fault.mjs", `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const fault = ${JSON.stringify(fault)}, rename = fs.renameSync, mkdtemp = fs.mkdtempSync, secret = ${JSON.stringify(CANARY)};
+const bad = (code, syscall, path) => Object.assign(new Error(code + ": " + syscall + " " + path + " " + secret), { code, syscall, path });
+fs.renameSync = (from, to) => { if (fault === "publish" && String(to).endsWith(".exe")) throw bad("EBUSY", "rename", String(to) + secret); return rename(from, to); };
+fs.mkdtempSync = (prefix, ...a) => { if (fault === "stage") throw bad("ENOSPC", "mkdtemp", String(prefix) + secret); return mkdtemp(prefix, ...a); };
+syncBuiltinESMExports();`);
+  const env = { ...process.env, CC_INSTALLER_DIST: f.dir, CC_INSTALLER_BUILDER: f.put("builder.mjs", GOOD_BUILDER), CC_INSTALLER_PROOF: f.put("proof.mjs", GOOD_PROOF), CC_EXPORT_PATTERNS: patterns, CC_TEST_CANARY_DIR: canaryDir };
+  return { artifact, run: child(["--import", pathToFileURL(preload).href, "scripts/dist-installer.mjs"], { env }) };
+}
+
+test("P9 installer with a stale build lock says so by its fixed name, exits non-zero and keeps the lock", (t) => {
+  const f = fixture(t), lock = f.put(".dist-installer.lock", "{}");
+  const { run } = installerRun(f, { patterns: f.put("patterns", "synthetic-p9-private-word\n") });
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /an installer build lock already exists \(dist\/\.dist-installer\.lock\); remove it only if no build is running/);
+  assert.equal(existsSync(lock), true, "a lock this run did not create is never removed");
+});
+
+test("P9 installer publish failure says the step and the code, no path and no raw message", (t) => {
+  const f = fixture(t), { artifact, run } = installerRun(f, { patterns: f.put("patterns", "synthetic-p9-private-word\n"), fault: "publish" });
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /publishing the installer failed \(EBUSY\)/);
+  assert.equal(run.output.toLowerCase().includes(CANARY), false, "a path or raw message reached the output");
+  assert.equal(readFileSync(join(f.dir, "installers", artifact), "utf8"), "previous");
+});
+
+test("P9 installer unexpected filesystem error shows step, code and syscall only", (t) => {
+  const f = fixture(t), { run } = installerRun(f, { patterns: f.put("patterns", "synthetic-p9-private-word\n"), fault: "stage" });
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /installer build stopped in step "stage app": ENOSPC during mkdtemp \(details withheld/);
+  assert.equal(run.output.toLowerCase().includes(CANARY), false, "a path or raw message reached the output");
+  assert.deepEqual(readdirSync(f.dir).filter((name) => name.endsWith(".lock")), []);
+});
+
+test("P9 installer with a named pattern file that is missing is refused before any packaged name is printed", (t) => {
+  const f = fixture(t), { run } = installerRun(f, { patterns: join(f.dir, "absent-list"), canaryDir: CANARY + "-notes" });
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /the pattern file is missing/);
+  assert.equal(run.output.includes("top level"), false, "the packaged listing was printed");
+  assert.equal(run.output.toLowerCase().includes(CANARY), false, "a packaged name reached the output");
 });

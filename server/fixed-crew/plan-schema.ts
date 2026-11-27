@@ -93,11 +93,18 @@ export function validatePlan(raw: unknown): Plan {
   references(plan);
   return structuredClone(plan);
 }
+// Two distinct blocks overlap when one owns a path equal to, or an ancestor of, a path the other owns.
+// Components compare case-insensitively (Windows): src/A.ts and SRC/a.ts are one file. src and src2 are not related.
+function blocksOverlap(plan: Plan): boolean {
+  const owned = plan.blocks.map((block) => block.paths.map((p) => p.split("/").map((part) => part.toLowerCase())));
+  const related = (a: string[], b: string[]) => a.slice(0, b.length).join("/") === b.join("/") || b.slice(0, a.length).join("/") === a.join("/");
+  return owned.some((mine, i) => owned.slice(i + 1).some((theirs) => mine.some((a) => theirs.some((b) => related(a, b)))));
+}
 const consistencyRules = [
   { field: "plan.integration", reason: "must be true when sharedInputs or consumers are declared",
     invalid: (plan: Plan) => !plan.integration && (plan.sharedInputs.length > 0 || plan.consumers.length > 0) },
-  { field: "plan.integration", reason: "must be true when blocks own overlapping paths",
-    invalid: (plan: Plan) => !plan.integration && new Set(plan.blocks.flatMap((block) => block.paths)).size < plan.blocks.flatMap((block) => block.paths).length },
+  { field: "plan.integration", reason: "must be true when blocks own overlapping paths (equal or one inside the other, case-insensitive)",
+    invalid: (plan: Plan) => !plan.integration && blocksOverlap(plan) },
   { field: "plan.integration", reason: "must be true for more than five distinct owned paths (plan.paths)",
     invalid: (plan: Plan) => !plan.integration && plan.paths.length > 5 },
   { field: "plan.risk.level", reason: "small cannot declare sharedInputs or consumers; reassess as standard, high or unknown",

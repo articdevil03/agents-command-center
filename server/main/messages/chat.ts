@@ -62,6 +62,12 @@ function onUndoClear(ws: WebSocket, message: any): void {
   }
   // The leader is answering a new message or a Save is writing: restoring now would cut it off. The undo stays until it expires.
   if (activeLeaderTurns.has(tabId) || savingTabs.has(tabId)) { ws.send(JSON.stringify({ type: "chatUndoRejected", tabId, reason: "busy" })); return; }
+  // Clear writes exactly one revision after the snapshot. Anything newer (another window chatted since) would be erased by the restore: refuse, before any side effect.
+  if (chatStore.counters(tabId).revision !== undo.snapshot.revision + 1) {
+    clearTimeout(undo.timer); pendingClearUndos.delete(tabId);
+    ws.send(JSON.stringify({ type: "chatUndoRejected", tabId, reason: "changed" }));
+    return;
+  }
   stopLeaderSession(tabId, true);
   pendingHandoverReads.add(tabId);
   handoverReadTurns.delete(tabId);

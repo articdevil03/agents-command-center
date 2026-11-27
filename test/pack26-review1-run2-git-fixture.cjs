@@ -23,6 +23,7 @@ const finish = () => {
   }
   let out = '';
   if (kind === 'rev-parse') out = command[1] === '--is-inside-work-tree' ? 'true'
+    : command[1] === '--show-prefix' ? ''
     : command[1] === '--show-toplevel' ? folder
     : command.includes('--git-common-dir') ? path.join(folder, '.git')
     : command.includes('--git-path') ? path.join(folder, '.git', 'info', 'exclude')

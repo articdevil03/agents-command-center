@@ -167,20 +167,31 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
     if ((await run("rev-parse", "--is-inside-work-tree")).trim() !== "true") throw new Error("Git checkpoint and shipping are unavailable outside a Git repository.");
     const before = await head();
     if (before !== null && !/^[a-f0-9]{40,64}$/.test(before)) throw new Error("Git did not identify the current commit.");
+    // Every name list compared with ownership is forced repository-relative and unrenamed, whatever the user's Git config says.
+    // Operation pathspecs stay relative to the tab folder; Git reports names relative to the repository root.
+    const prefix = (await run("rev-parse", "--show-prefix")).replace(/\r?\n$/, "");
+    if (prefix && !prefix.endsWith("/")) throw new Error("Git did not identify the project folder inside the repository.");
     const owned = task.plan.paths;
+    const isOwned = (name: string) => owned.some((p) => name === prefix + p || name.startsWith(prefix + p + "/"));
+    const currentBranch = async () => { const ref = (await probe("symbolic-ref", "--quiet", "HEAD"))?.trim(); return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null; };
+    // The approved branch comes from the owner's consent or the approved plan; an old plan without one keeps the branch it launched on.
+    const approvedBranch = action.kind === "commit" && consentOffer ? consentOffer.branch : task.plan.shippingDestination ? task.plan.shippingDestination.localBranch : await currentBranch();
+    const branchError = () => new Error("The checked-out branch is not the approved commit branch. Nothing was committed. Switch back or ask the owner to approve the new branch.");
     if (action.kind !== "push") {
-      const staged = (await run("diff", "--cached", "--name-only", "-z")).split("\0").filter(Boolean);
-      if (staged.some((name) => owned.some((p) => name === p || name.startsWith(p + "/")))) throw new Error("Pack files already have staged changes. Separate them before the checkpoint.");
+      if (await currentBranch() !== approvedBranch) throw branchError();
+      const staged = (await run("diff", "--cached", "--no-relative", "--no-renames", "--name-only", "-z")).split("\0").filter(Boolean);
+      if (staged.some(isOwned)) throw new Error("Pack files already have staged changes. Separate them before the checkpoint.");
       const pending = await run("status", "--porcelain=v1", "-z", "--", ...owned);
       const emptyCommit = action.kind === "commit" && !pending;
       if (!pending && !emptyCommit) throw new Error("There are no pack-owned changes to commit.");
       fresh();
       // --only leaves unrelated staged content out of the commit. Empty commits omit
       // pathspecs so checkpoint-held deletions work too; the tree must stay identical.
-      let commitStarted = false, commitResult: GitCommandResult | null = null;
+      let commitStarted = false, branchDrifted = false, commitResult: GitCommandResult | null = null;
       try {
         if (!emptyCommit) await run("add", "--", ...owned);
         fresh();
+        if (await currentBranch() !== approvedBranch) { branchDrifted = true; throw branchError(); }
         commitStarted = true;
         reconciliationRequired = true;
         try { await run("commit", ...(emptyCommit ? ["--allow-empty"] : []), "--only", "-m", commitSubject(task.plan.scope, action.kind as "checkpoint" | "commit", firstScopeOf(task)), "-m", action.kind === "checkpoint" ? "Unreviewed local checkpoint before fixes." : "Approved task work.", ...(emptyCommit ? [] : ["--", ...owned])); }
@@ -191,9 +202,11 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
           if (!operation.treesEnded || operation.cleanup.size || (commitStarted && (!commitResult
             || commitResult.command !== "failure" || !commitResult.treeEnded))) throw new Error("Commit completion needs reconciliation.");
           const git = commitStarted ? run : recover;
-          if (await head(git) !== before) throw new Error("The commit may have completed. Reconcile it before continuing.");
-          if (before === null) await git("rm", "--cached", "-f", "-r", "--ignore-unmatch", "--", ...owned);
-          else await git("reset", "-q", before, "--", ...owned);
+          // No commit ran on a branch switch, so the new branch's HEAD is the base our staging is undone against.
+          const now = await head(git);
+          if (now !== before && !branchDrifted) throw new Error("The commit may have completed. Reconcile it before continuing.");
+          if (now === null) await git("rm", "--cached", "-f", "-r", "--ignore-unmatch", "--", ...owned);
+          else await git("reset", "-q", now, "--", ...owned);
           reconciliationRequired = false;
           stagingRecovered = commitStarted;
         } catch (recoveryError) {
@@ -203,9 +216,9 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
         throw error;
       }
       const hash = (await run("rev-parse", "HEAD")).trim();
-      const committed = (await run("diff-tree", ...(before === null ? ["--root"] : []), "--no-commit-id", "--name-only", "-r", "-z", hash)).split("\0").filter(Boolean);
+      const committed = (await run("diff-tree", ...(before === null ? ["--root"] : []), "--no-relative", "--no-renames", "--no-commit-id", "--name-only", "-r", "-z", hash)).split("\0").filter(Boolean);
       if (!/^[a-f0-9]{40,64}$/.test(hash) || hash === before || (!emptyCommit && !committed.length)
-        || committed.some((name) => !owned.some((p) => name === p || name.startsWith(p + "/")))) throw new Error("Git did not verify a commit containing only pack-owned files.");
+        || committed.some((name) => !isOwned(name))) throw new Error("Git did not verify a commit containing only pack-owned files.");
       if (emptyCommit && (before === null || committed.length > 0
         || (await run("rev-parse", `${hash}^{tree}`)).trim() !== (await run("rev-parse", `${before}^{tree}`)).trim()
         || (await run("log", "-1", "--format=%s")).replace(/\r?\n$/, "") !== commitSubject(task.plan.scope, "commit", firstScopeOf(task))
@@ -248,10 +261,10 @@ export async function executeFixedGit(actor: FixedLeaderActor, task: Task, actio
         || commits.some((hash) => !/^[a-f0-9]{40,64}$/.test(hash)) || (history && !history.endsWith("\n"))) throw new Error("Git history is incomplete. Push was refused.");
       for (const hash of commits) {
         // -m compares merges to every parent; disabling renames includes both old and new paths.
-        const output = await run("diff-tree", "--root", "-m", "--no-renames", "--no-commit-id", "--name-only", "-r", "-z", hash);
+        const output = await run("diff-tree", "--root", "-m", "--no-relative", "--no-renames", "--no-commit-id", "--name-only", "-r", "-z", hash);
         if (output && !output.endsWith("\0")) throw new Error("Git history is incomplete. Push was refused.");
         const outgoing = output.split("\0").filter(Boolean);
-        const outside = outgoing.find((name) => !owned.some((p) => name === p || name.startsWith(p + "/")));
+        const outside = outgoing.find((name) => !isOwned(name));
         if (outside) throw new Error(`The outgoing commits include files outside this pack. Commit ${hash}, file ${outside.split(/[\\/]/).at(-1)}. Separate it before pushing.`);
       }
       fresh();

@@ -58,7 +58,7 @@
       connState = "on"; renderConn();
       reconnectDelay = 1000;
       historyRequested.clear(); historyInFlight.clear(); historyRefreshAfterFlight.clear(); historyFailed.clear(); transcriptRequests.clear();
-      clientPrefOverrides.clear();
+      clientPrefOverrides.clear(); prefRequests.clear();
       send({ type: "hello" });
       // A held action whose send was lost with the connection waits for the first state: it is dropped there if the server did apply it, resent if not.
       for (const item of pendingActions.values()) {
