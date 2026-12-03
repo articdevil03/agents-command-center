@@ -1,4 +1,5 @@
 import "./runtime-env.ts";
+import { bindUpdateShutdown, updatesClosing, trackUpdateRequest, drainUpdateLeaders } from "./main/update-shutdown.ts";
 import { DATA_FOLDERS } from "./data-layout.ts";
 import { reconcileStartupReceipts } from "./fixed-crew/task-process-recovery.ts";
 import { bindShutdown, shutdownRequested } from "./shutdown-latch.ts";
@@ -151,7 +152,16 @@ if (!workspaceRecovery().blocked && !workspaceRecovery().recovered) for (const r
   catch { console.error("A saved request could not be updated. Its previous contents have been kept; the app will continue."); }
 }
 
-const server = createServer(handleHttpRequest);
+const server = createServer((req, res) => {
+  if (updatesClosing()) { res.writeHead(503); res.end("Application is closing."); return; }
+  const finished = trackUpdateRequest();
+  let responseDone = false, handlerDone = false;
+  const release = () => { if (responseDone && handlerDone) finished(); };
+  const responseEnded = () => { responseDone = true; release(); };
+  res.once("finish", responseEnded); res.once("close", responseEnded);
+  try { return Promise.resolve(handleHttpRequest(req, res)).finally(() => { handlerDone = true; release(); }); }
+  catch (error) { finished(); throw error; }
+});
 const wss = new WebSocketServer({
   noServer: true,
   maxPayload: 2 * 1024 * 1024,
@@ -164,11 +174,13 @@ const wss = new WebSocketServer({
 });
 server.on("upgrade", (req, socket, head) => {
   if (!isAllowedHost(req.headers.host) || !isAllowedOrigin(req.headers.origin) || !hasValidAppKey(wsKeyFromUrl(req.url))) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); return; }
+  if (updatesClosing()) { socket.destroy(); return; }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 wss.on("connection", (ws) => {
   clients.add(ws);
   ws.on("message", (data) => {
+    if (updatesClosing()) return;
     let message: any;
     try { message = JSON.parse(data.toString()); } catch { /* normal dispatcher reports malformed input */ }
     if (message?.type === "recoverLaunchSafety" || message?.type === "releaseLaunchSafetyHold") {
@@ -186,7 +198,16 @@ wss.on("connection", (ws) => {
       finally { broadcast(launchSafetyRecoveryStatus()); }
       return;
     }
+    const dispatchMessage = handleMessage;
+    {
+      // Keep the existing dispatcher call and its mutation target while tracking async Settings actions too.
+      const handleMessage = (client, raw) => {
+        const finished = trackUpdateRequest();
+        try { void Promise.resolve(dispatchMessage(client, raw)).then(finished, finished); }
+        catch (error) { finished(); throw error; }
+      };
     handleMessage(ws, data.toString());
+    }
     if (message?.type === "hello") ws.send(JSON.stringify(launchSafetyRecoveryStatus()));
   });
   ws.on("close", () => { clients.delete(ws); laggingClients.delete(ws); });
@@ -232,6 +253,7 @@ const backpressureTimer = setInterval(() => {
 }, 250);
 backpressureTimer.unref?.();
 
+bindUpdateShutdown(requestShutdown, () => installerOrphansCleared && !shutdownRequested());
 let shutdownWork: Promise<void> | undefined;
 function shutdown(signal: string): Promise<void> {
   if (shutdownWork) return shutdownWork;
@@ -257,11 +279,13 @@ async function drainShutdown(signal: string): Promise<void> {
   const gitDrain = fixedGitOperations.drain();
   // Both drains start now and run in parallel, so their budgets are never added up.
   const workerDrain = drainWorkers();
+  const leaderDrain = signal === "update install" ? drainUpdateLeaders() : Promise.resolve(true);
   const installerDrain = settingsService.installer.drain();
   const loginDrain = settingsService.login.drain();
   await settingsService.models.drain();
   if (!process.connected) {
     const [gitConfirmed, workersConfirmed, installerConfirmed, loginConfirmed] = await Promise.all([gitDrain, workerDrain, installerDrain, loginDrain]);
+    if (!(await leaderDrain)) { process.exit(1); return; }
     if (!gitConfirmed) console.error("Git shutdown INCOMPLETE: cleanup or finalization remains unknown.");
     if (!workersConfirmed) console.error("Worker shutdown INCOMPLETE: a worker's end was not confirmed and published.");
     if (!loginConfirmed) console.error("Sign-in shutdown INCOMPLETE: cleanup remains unknown.");
@@ -286,6 +310,7 @@ async function drainShutdown(signal: string): Promise<void> {
   if (!loginConfirmed) console.error("Sign-in shutdown INCOMPLETE: cleanup remains unknown.");
   if (!installerConfirmed) console.error("Installer shutdown INCOMPLETE: cleanup remains unknown.");
   const clean = gitConfirmed && workersConfirmed && installerConfirmed && loginConfirmed && closed;
+  if (!(await leaderDrain)) { process.exit(1); return; }
   process.exit(clean ? 0 : 1);
 }
 function requestShutdown(signal: string): void {

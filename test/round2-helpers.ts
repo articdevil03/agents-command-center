@@ -11,6 +11,7 @@ import { KNOWN_CLI_NAMES, resolveCliPath } from "../server/leader-common/cli-pat
 import { RELEASE_TOOLS } from "../server/settings/opencode/release-tools.ts";
 import { spawnSync } from "node:child_process";
 import { writeProjectRules } from "../server/project-rules.ts";
+import { FULL_QUIT_HINT } from "../server/full-quit-hint.ts";
 import { EventEmitter } from "node:events";
 import { readFileSync, readdirSync, mkdirSync, realpathSync, statSync, utimesSync, writeFileSync, closeSync, fsyncSync, lstatSync, openSync, unlinkSync } from "node:fs";
 import { mkdir, readFile, readdir, stat, lstat, realpath, unlink, writeFile } from "node:fs/promises";
@@ -67,8 +68,9 @@ export const source = stripTypeScriptTypes(readFileSync("server/shutdown-latch.t
   .replace(/^export /gm, "")
   .replaceAll("import.meta.url", '"file:///server/index.ts"');
 
-export async function loadServer(options: { testRoot?: string; serverSource?: string; fixed?: boolean; treeWatch?: () => leaderCommon.TreeWatch | null; relaunchable?: boolean; failSafety?: () => boolean; onSafetyWrite?: (value: config.LaunchSafety) => void; skipHealth?: boolean; leaderDelayMs?: number; hangLeader?: boolean; hangTab?: string; hangSave?: boolean; failSave?: boolean; writeHandover?: boolean; safetyPath?: string; deferKill?: boolean; rejectNextRun?: boolean; query?: (args: any) => any; readdir?: typeof readdir; console?: Console; releaseUnconfirmed?: (runId: string) => boolean; workspaces?: any; leaderDead?: boolean; setModelResult?: boolean; setPermissionResult?: boolean; deferFirstPermission?: boolean; usageDelta?: any; realLeaderOptions?: boolean; sdkLeader?: (args: any) => any; stat?: typeof stat; now?: () => number; leaderSeamOnly?: boolean; bothSeams?: boolean; gitChanges?: (folder: string) => Promise<any>; runCli?: any; seatCapability?: () => boolean; claudeCli?: string; preload?: (testRoot: string) => void; failWorkspaceWrite?: () => boolean; createLeaderThrows?: boolean | string; opencodeThrows?: boolean; failAssistantAppend?: boolean; neverListen?: boolean; writeFile?: typeof writeFile; publicationWrite?: typeof writeFileSync } = {}) {
+export async function loadServer(options: { holdUpdateAck?: boolean; testRoot?: string; serverSource?: string; fixed?: boolean; treeWatch?: () => leaderCommon.TreeWatch | null; relaunchable?: boolean; failSafety?: () => boolean; onSafetyWrite?: (value: config.LaunchSafety) => void; skipHealth?: boolean; leaderDelayMs?: number; hangLeader?: boolean; hangTab?: string; hangSave?: boolean; failSave?: boolean; writeHandover?: boolean; safetyPath?: string; deferKill?: boolean; rejectNextRun?: boolean; query?: (args: any) => any; readdir?: typeof readdir; console?: Console; releaseUnconfirmed?: (runId: string) => boolean; workspaces?: any; leaderDead?: boolean; setModelResult?: boolean; setPermissionResult?: boolean; deferFirstPermission?: boolean; usageDelta?: any; realLeaderOptions?: boolean; sdkLeader?: (args: any) => any; stat?: typeof stat; now?: () => number; leaderSeamOnly?: boolean; bothSeams?: boolean; gitChanges?: (folder: string) => Promise<any>; runCli?: any; seatCapability?: () => boolean; claudeCli?: string; preload?: (testRoot: string) => void; failWorkspaceWrite?: () => boolean; createLeaderThrows?: boolean | string; opencodeThrows?: boolean; failAssistantAppend?: boolean; neverListen?: boolean; writeFile?: typeof writeFile; publicationWrite?: typeof writeFileSync } = {}) {
   let result: any;
+  const updateReplies: any[] = [], updateAckCallbacks: Array<(error?: Error) => void> = [];
   // Hooks run in registration order. Stop writes before tempRoot removes their directory.
   after(async () => {
     if (!result) return;
@@ -157,6 +159,7 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
     } };
     currentLaunchRunId = run.runId;
     let result: any;
+  const updateReplies: any[] = [], updateAckCallbacks: Array<(error?: Error) => void> = [];
     try { result = realRunner.runSeat(run, prompt, wrapped); }
     finally { currentLaunchRunId = undefined; }
     // The role instruction every launch starts with is covered by pack18-rw-launch.test.ts; the launch logic here is about the brief itself.
@@ -284,7 +287,7 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
     mkdir, readFile, readdir: options.readdir ?? readdir, readdirSync, stat: options.stat ?? stat, lstat, realpath, unlink, writeFile: options.writeFile ?? writeFile,
     closeSync, fsyncSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync: options.publicationWrite ?? writeFileSync,
     ...(options.now ? { Date: class extends Date { static now() { return options.now!(); } } } : {}),
-    createServer: () => server,
+    createServer: (handler: any) => { server.request = handler; return server; },
     WebSocketServer: function () { return wss; },
     WebSocket: { OPEN: 1 },
     setAllowedPort: () => {},
@@ -323,7 +326,7 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
     releaseUnconfirmedRun: options.releaseUnconfirmed ?? realRunner.releaseUnconfirmedRun,
     logsDir: realRunner.logsDir,
     ChatStore: options.failAssistantAppend ? class extends ChatStore { appendMessage(tabId: string, role: any, ...rest: any[]) { if (role === "assistant") throw new Error("chat disk failed"); return (super.appendMessage as any)(tabId, role, ...rest); } } : ChatStore,
-    SettingsService, ModeBusyError, runCli, spawnSync: (fixedDependencies as { spawnSync?: typeof spawnSync }).spawnSync ?? spawnSync, writeProjectRules,
+    SettingsService, ModeBusyError, runCli, spawnSync: (fixedDependencies as { spawnSync?: typeof spawnSync }).spawnSync ?? spawnSync, writeProjectRules, FULL_QUIT_HINT,
     RequestsStore,
     // This harness runs the server with fake runs and a made-up clock: it never reads the tools' real records or watches a folder (pack9-folder-activity-*.test.ts covers that through real servers).
     createFolderActivity: (given: any) => createFolderActivity({ ...given, home: null }),
@@ -338,13 +341,13 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
     isTabSlug,
     isSafeRequestId,
     readChatRequestId,
-    process: { env: testEnv, connected: true, send: () => {}, on: (event: string, handler: (...args: any[]) => void) => { processHandlers[event] = handler; }, exit: (code?: number) => { exitCodes.push(code); } },
+    process: { env: testEnv, connected: true, send: (message: any, callback?: (error?: Error) => void) => { updateReplies.push(message); if (callback) { if (options.holdUpdateAck) updateAckCallbacks.push(callback); else callback(); } }, on: (event: string, handler: (...args: any[]) => void) => { const prior = processHandlers[event]; processHandlers[event] = prior ? (...args: any[]) => { prior(...args); handler(...args); } : handler; }, exit: (code?: number) => { exitCodes.push(code); } },
     realpathSync: (value: string) => testPathExists(value) ? value : realpathSync(value),
     statSync: (value: string) => testPathExists(value) ? { isDirectory: () => true, isFile: () => false } : statSync(value),
     permissionModeForSdk,
   };
   result = await runInNewContext(`(async () => { ${options.serverSource ?? source}
-    return { wss, server, handleMessage, stateMessage, broadcast, leaders, tabs, runContexts, launchSafety, settingsService, requestsStore,
+    return { updateWorkPending, updatesClosing, globalWork, leaderJobs, lateSteers, retiredLeaders, fixedGitOperations, wss, server, handleMessage, stateMessage, broadcast, leaders, tabs, runContexts, launchSafety, settingsService, requestsStore,
       activeLeaderTurns, pendingHandoverReads, pendingClearUndos, expiredClearUndos, runOutput, runUsage, isRunning,
       cleanScratch, scratchDir, stallTrackers, launchWorker, listHistory, getQueue: () => Promise.all([...chatOperationQueues.values()]), unconfirmedRunIds, pendingApprovals, leaderInstances, savingTabs, approvalSummary,
       chatStore, leaderSeats, leaderBridge, blockedSeatKeys, requestActions, fixedLeaderSettings, vaultSaveRetries,
@@ -352,7 +355,7 @@ export async function loadServer(options: { testRoot?: string; serverSource?: st
       acceptPlannerReport, verifyFixedEvidence, tabLocation, sendLeaderTurn, executionJournal, fixedExecution,
       currentActor: (tabId) => ({ tabId, instance: leaderInstances.get(tabId), sessionId: "fixture-" + tabId }) };
   })()`, dependencies);
-  return { ...result, fixtureFolders, testRoot, exitCodes, getWorkspaces: () => JSON.parse(JSON.stringify(savedWorkspaces)), launched, active, kills, runnerProcesses, leaderDeps, leaderCreates, leaderHandles, leaderModes, leaderToolOptions, chats, processHandlers, prefWrites, detailReads, noteReads, noteTabs, listenCalls: () => listenCalls, listenedPort: () => listenedPort, queryCount: () => queryCount, maxSaveActive: () => maxSaveActive, safety: () => safety, rejectRun: () => { rejectNextRun = true; }, throwRun: () => { throwNextRun = true; }, closeRun: (runId: string, code = 1) => runnerProcesses.get(runId)?.emit("close", code), emitOutput: (runId: string, text: string, stream: "stdout" | "stderr" = "stdout") => runnerProcesses.get(runId)?.[stream]?.emit("data", Buffer.from(text)), tick: () => ticks[0](), tickResync: () => ticks[1](), flush: () => Promise.resolve(result.getQueue()) };
+  return { ...result, updateReplies, flushUpdateAck: (error?: Error) => updateAckCallbacks.splice(0).forEach((fn) => fn(error)), fixtureFolders, testRoot, exitCodes, getWorkspaces: () => JSON.parse(JSON.stringify(savedWorkspaces)), launched, active, kills, runnerProcesses, leaderDeps, leaderCreates, leaderHandles, leaderModes, leaderToolOptions, chats, processHandlers, prefWrites, detailReads, noteReads, noteTabs, listenCalls: () => listenCalls, listenedPort: () => listenedPort, queryCount: () => queryCount, maxSaveActive: () => maxSaveActive, safety: () => safety, rejectRun: () => { rejectNextRun = true; }, throwRun: () => { throwNextRun = true; }, closeRun: (runId: string, code = 1) => runnerProcesses.get(runId)?.emit("close", code), emitOutput: (runId: string, text: string, stream: "stdout" | "stderr" = "stdout") => runnerProcesses.get(runId)?.[stream]?.emit("data", Buffer.from(text)), tick: () => ticks[0](), tickResync: () => ticks[1](), flush: () => Promise.resolve(result.getQueue()) };
 }
 
 // Fixed-mode entry for the converted Round2 files: every server here runs a saved fixed crew, with Claude and Codex marked installed

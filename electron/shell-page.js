@@ -32,6 +32,6 @@ export function errorPage(reason, stopped = false) {
     .replace(/((?:api[_-]?key|access[_-]?token|token|secret|password|authorization|key)["']?\s*[=:]\s*)(["'])[^]*?\2/gi, "$1$2[redacted]$2")
     .replace(/((?:api[_-]?key|access[_-]?token|token|secret|password|authorization|key)\s*[=:]\s*)(?:Bearer\s+)?[^\s,;<>]+/gi, "$1[redacted]")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-  return shellPage(`<h2>${stopped ? "Command Center stopped." : "Command Center could not start."}</h2><p>Close Command Center and open it again.</p><details style="-webkit-app-region:no-drag"><summary>Details</summary><pre style="white-space:pre-wrap">${escaped}</pre></details>`);
+  return shellPage(`<h2>${stopped ? "Command Center stopped." : "Command Center could not start."}</h2><p>Choose Quit from the tray menu, then open Command Center again.</p><details style="-webkit-app-region:no-drag"><summary>Details</summary><pre style="white-space:pre-wrap">${escaped}</pre></details>`);
 }
 

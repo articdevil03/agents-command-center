@@ -85,7 +85,11 @@ for (const mode of ["silent", "empty", "other-artifact", "stale", "replay", "zer
 const stage=process.env.CC_INSTALLER_STAGE; mkdirSync(join(stage,'win-unpacked/resources/app'),{recursive:true});
 writeFileSync(join(stage,'win-unpacked/Command Center.exe'),'runtime');
 for(let n=0;n<50;n++)writeFileSync(join(stage,'win-unpacked/resources/app',n+'.txt'),'clean');
-writeFileSync(join(stage,process.env.CC_INSTALLER_ARTIFACT),'candidate');`);
+writeFileSync(join(stage,process.env.CC_INSTALLER_ARTIFACT),'candidate');
+writeFileSync(join(stage,process.env.CC_INSTALLER_ARTIFACT+'.blockmap'),(await import('node:zlib')).gzipSync(JSON.stringify({version:'2',files:[{name:'file',offset:0,sizes:[9],checksums:['synthetic']}]})));
+writeFileSync(join(stage,'win-unpacked/resources/app-update.yml'),JSON.stringify({provider:'github',owner:'articdevil03',repo:'agents-command-center',protocol:'https',private:false,channel:'latest'}));
+const metadataHash=(await import('node:crypto')).createHash('sha512').update('candidate').digest('base64');
+writeFileSync(join(stage,'latest.yml'),JSON.stringify({version:'${pkg.version}',files:[{url:process.env.CC_INSTALLER_ARTIFACT,sha512:metadataHash,size:9}],path:process.env.CC_INSTALLER_ARTIFACT,sha512:metadataHash}));`);
     const proof = f.put("proof.mjs", `import {readFileSync,writeFileSync} from 'node:fs'; import {createHash} from 'node:crypto';
 const mode=${JSON.stringify(mode)}, now=Date.now();
 const record={proof:'pack29-runtime',runId:process.env.CC_RUNTIME_PROOF_RUN_ID,
@@ -272,7 +276,11 @@ const stage=process.env.CC_INSTALLER_STAGE; mkdirSync(join(stage,'win-unpacked/r
 writeFileSync(join(stage,'win-unpacked/Command Center.exe'),'runtime');
 for(let n=0;n<50;n++)writeFileSync(join(stage,'win-unpacked/resources/app',n+'.txt'),'clean');
 if(process.env.CC_TEST_CANARY_DIR)mkdirSync(join(stage,'win-unpacked/resources/app',process.env.CC_TEST_CANARY_DIR));
-writeFileSync(join(stage,process.env.CC_INSTALLER_ARTIFACT),'candidate');`;
+writeFileSync(join(stage,process.env.CC_INSTALLER_ARTIFACT),'candidate');
+writeFileSync(join(stage,process.env.CC_INSTALLER_ARTIFACT+'.blockmap'),(await import('node:zlib')).gzipSync(JSON.stringify({version:'2',files:[{name:'file',offset:0,sizes:[9],checksums:['synthetic']}]})));
+writeFileSync(join(stage,'win-unpacked/resources/app-update.yml'),JSON.stringify({provider:'github',owner:'articdevil03',repo:'agents-command-center',protocol:'https',private:false,channel:'latest'}));
+const metadataHash=(await import('node:crypto')).createHash('sha512').update('candidate').digest('base64');
+writeFileSync(join(stage,'latest.yml'),JSON.stringify({version:'${pkg.version}',files:[{url:process.env.CC_INSTALLER_ARTIFACT,sha512:metadataHash,size:9}],path:process.env.CC_INSTALLER_ARTIFACT,sha512:metadataHash}));`;
 const GOOD_PROOF = `import {readFileSync,writeFileSync} from 'node:fs'; import {createHash} from 'node:crypto'; const now=Date.now();
 writeFileSync(process.env.CC_RUNTIME_PROOF_RECORD,JSON.stringify({proof:'pack29-runtime',runId:process.env.CC_RUNTIME_PROOF_RUN_ID,artifactSha256:createHash('sha256').update(readFileSync(process.env.CC_RUNTIME_PROOF_ARTIFACT)).digest('hex'),startedAt:now,endedAt:now,checksRun:7}));`;
 function installerRun(f, { patterns, fault = "", canaryDir = "" }) {

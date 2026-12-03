@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { maskPublicRepository } from "./public-repository.mjs";
 
 export const PATTERN_FILE_NAME = ".leak-patterns.local";
 export const MIN_PACKAGED_FILES = 50;
@@ -112,8 +113,9 @@ export function scanFiles(files, patterns, { packaged = false, reviewedFile, rep
   const seen = new Set();
   let exempt = 0;
   const hits = new Set(); // a set: the byte pass and the text pass may report the same place
-  function scanText(path, shown, text, lineOf, heuristics) {
-    for (const { index, kind } of findings(path, text, patterns, heuristics)) hits.add(`${shown}${lineOf(index)}: ${kind}`);
+  function scanText(path, shown, text, lineOf, heuristics, content = true) {
+    const scanned = content ? maskPublicRepository(path, text, packaged) : text;
+    for (const { index, kind } of findings(path, scanned, patterns, heuristics)) hits.add(`${shown}${lineOf(index)}: ${kind}`);
   }
   for (const [position, { path, bytes }] of files.entries()) {
     const heuristics = !packaged || !path.startsWith("node_modules/");
@@ -125,7 +127,7 @@ export function scanFiles(files, patterns, { packaged = false, reviewedFile, rep
       if (createHash("sha256").update(bytes).digest("hex") === entry.sha256.toLowerCase()) { exempt++; continue; }
       report(`reviewed file changed, scanning it normally: ${shown}`);
     }
-    scanText(path, shown, path, () => " (file name)", heuristics);
+    scanText(path, shown, path, () => " (file name)", heuristics, false);
     // latin1 keeps one char per byte, so a binary file is scanned byte for byte and the line number counts real newlines.
     const text = bytes.toString("latin1");
     const lineOf = (index) => `:${text.slice(0, index).split("\n").length}`;

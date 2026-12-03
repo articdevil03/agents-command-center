@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { preserveBadFile, readFileWithRetry, writeFileSynced, replaceFile } from "../safe-file.ts";
 import { PERMISSION_MODES } from "./constants.ts";
+import { FULL_QUIT_HINT } from "../full-quit-hint.ts";
 import { keyProfile } from "./cli-key-profiles.ts";
 import { CLI_CATALOG } from "./cli-catalog.ts";
 import { initialVaultStatus } from "./vault.ts";
@@ -60,7 +61,7 @@ function recoverSettings(path: string, invalid: boolean) {
   if (!invalid || !preserved) blockedPaths.add(path); else blockedPaths.delete(path);
   const notice = `Your settings ${invalid ? "file is damaged" : "could not be read"}. Every tab now asks before changing files. `
     + (preserved ? "A copy of the original was kept. " : "The original could not be copied and has been left untouched. ")
-    + (blockedPaths.has(path) ? "Settings cannot be saved until the original can be read safely or preserved. Try restarting the app." : "You can choose your settings again.");
+    + (blockedPaths.has(path) ? `Settings cannot be saved until the original can be read safely or preserved. ${FULL_QUIT_HINT}` : "You can choose your settings again.");
   return { settings: { ...EMPTY_SETTINGS, permissionModes: {}, askUntilChosen: true }, recovered: true, notice };
 }
 
@@ -90,7 +91,7 @@ function parsePersisted(contents: string): PersistedSettings {
 }
 
 export function persist(path: string, value: PersistedSettings): void {
-  if (blockedPaths.has(path)) throw new Error("Settings cannot be saved because the original file could not be read or safely preserved. Try restarting the app.");
+  if (blockedPaths.has(path)) throw new Error(`Settings cannot be saved because the original file could not be read or safely preserved. ${FULL_QUIT_HINT}`);
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {

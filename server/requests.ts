@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isTabSlug } from "./chat-store.ts";
+import { FULL_QUIT_HINT } from "./full-quit-hint.ts";
 import { preserveBadFile, readFileWithRetry, writeFileSynced, replaceFile } from "./safe-file.ts";
 
 export type RequestStatus = "pending" | "accepted" | "declined" | "destinationRemoved";
@@ -84,12 +85,12 @@ export class RequestsStore {
     const preserved = preserveBadFile(this.path).ok;
     this.writesBlocked = unreadable || !preserved;
     console.error(this.writesBlocked
-      ? "Saved requests could not be read or safely preserved. Requests cannot be changed; the original has been left untouched. Try restarting the app."
+      ? `Saved requests could not be read or safely preserved. Requests cannot be changed; the original has been left untouched. ${FULL_QUIT_HINT}`
       : "Saved requests were damaged. A copy of the original was kept before starting an empty list.");
   }
 
   private save(): void {
-    if (this.writesBlocked) throw new Error("Saved requests cannot be changed because the original could not be read or safely preserved. Try restarting the app.");
+    if (this.writesBlocked) throw new Error(`Saved requests cannot be changed because the original could not be read or safely preserved. ${FULL_QUIT_HINT}`);
     atomicWrite(this.path, `${JSON.stringify(this.rows, null, 2)}\n`);
   }
 

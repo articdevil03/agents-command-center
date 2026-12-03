@@ -19,4 +19,14 @@ contextBridge.exposeInMainWorld("cc", {
   // saveMemoryExport({tab} or {all: true}) -> {ok, reason?, name?, canceled?, alreadyOpen?}; the main process does the work and never returns a full path.
   canSaveMemoryExport: true,
   saveMemoryExport: (request) => ipcRenderer.invoke("cc:save-memory-export", request),
+  updateStatus: () => ipcRenderer.invoke("cc:updates", "status"),
+  checkForUpdates: () => ipcRenderer.invoke("cc:updates", "check-now"),
+  setAutomaticUpdates: (value) => ipcRenderer.invoke("cc:updates", "set-automatic", value),
+  updateNow: () => ipcRenderer.invoke("cc:updates", "update-now"),
+  updateLater: () => ipcRenderer.invoke("cc:updates", "later"),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on("cc:update-status", listener);
+    return () => ipcRenderer.removeListener("cc:update-status", listener);
+  },
 });

@@ -1,3 +1,4 @@
+import { noteOwnEntryWrite } from "../own-writes.ts";
 import { lstatSync, realpathSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { resolveOwnedRoot, assertOwnedPath } from "../owned-path.js";
@@ -112,12 +113,12 @@ function cleanupOne(root: string, row: TaskScratch): void {
             if (digest(identity(file)) !== digest(before)) throw new Error("Scratch directory changed during cleanup.");
             if (readdirSync(file).length) { receipt.remaining.push(file); return; }
             if (redirected(file)) throw new Error(`${file}: left: link`);
-            rmdirSync(file); receipt.removedDirectories++;
+            rmdirSync(file); noteOwnEntryWrite(file); receipt.removedDirectories++;
           } else if (info.isFile()) {
             verifyRun(); assertOwnedPath(runBoundary, file);
             if (!lstatSync(file).isFile() || digest(identity(file)) !== digest(before)) throw new Error("Scratch file changed during cleanup.");
             if (redirected(file)) throw new Error(`${file}: left: link`);
-            unlinkSync(file); receipt.removedFiles++;
+            unlinkSync(file); noteOwnEntryWrite(file); receipt.removedFiles++;
           } else {
             receipt.remaining.push(file); receipt.errors.push(`${file}: left: not a regular file or directory`);
           }
@@ -140,7 +141,7 @@ function cleanupOne(root: string, row: TaskScratch): void {
             && digest(entry.identity) === digest(identity(file)));
         if (!entry) continue;
         if (info.isSymbolicLink() || redirected(file) || !info.isDirectory() || digest(identity(file)) !== digest(entry.identity)) throw new Error("Scratch parent was replaced or linked.");
-        if (!readdirSync(file).length) { if (redirected(file)) throw new Error(`${file}: left: link`); rmdirSync(file); receipt.removedDirectories++; }
+        if (!readdirSync(file).length) { if (redirected(file)) throw new Error(`${file}: left: link`); rmdirSync(file); noteOwnEntryWrite(file); receipt.removedDirectories++; }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
         receipt.remaining.push(file); receipt.errors.push(`${file}: ${(error as Error).message}`);

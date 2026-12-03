@@ -1,3 +1,4 @@
+import { noteOwnEntryWrite } from "../own-writes.ts";
 import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readdirSync, unlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -19,7 +20,7 @@ export function validateFirstRunFolder(value: unknown): string {
   let created = false;
   try {
     accessSync(folder, constants.W_OK);
-    const fd = openSync(probe, "wx"); created = true; closeSync(fd);
+    const fd = openSync(probe, "wx"); created = true; noteOwnEntryWrite(probe); closeSync(fd);
   }
   catch { throw new Error("Command Center cannot write to this project folder."); }
   finally { if (created) cleanupProbe(probe); }
@@ -28,7 +29,7 @@ export function validateFirstRunFolder(value: unknown): string {
 
 function cleanupProbe(probe: string, retryLater = true): void {
   for (let attempt = 0; attempt < 3; attempt++) {
-    try { unlinkSync(probe); return; }
+    try { unlinkSync(probe); noteOwnEntryWrite(probe); return; }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       if (attempt < 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);

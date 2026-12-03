@@ -1,6 +1,6 @@
 {
   "name": "command-center",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "license": "MIT",
   "author": "Agents Command Center contributors",
@@ -21,16 +21,19 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.1.0",
+    "electron-updater": "6.8.10",
+    "unzipper": "0.12.5",
     "ws": "^8.18.0",
-    "zod": "^4.5.4",
-    "unzipper": "0.12.5"
+    "zod": "^4.5.4"
   },
   "devDependencies": {
     "electron": "^44.2.0",
-    "electron-builder": "^26.15.3"
+    "electron-builder": "^26.15.3",
+    "typescript": "6.0.3"
   },
   "build": {
     "appId": "com.agents.command-center",
+    "publish": { "provider": "github", "owner": "articdevil03", "repo": "agents-command-center", "protocol": "https", "private": false, "channel": "latest" },
     "productName": "Command Center",
     "asar": false,
     "directories": {
@@ -79,7 +82,7 @@
       "shortcutName": "Command Center",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
-      "differentialPackage": false,
+      "differentialPackage": true,
       "artifactName": "Command Center Setup ${version}.exe",
       "include": "build/installer.nsh"
     },

@@ -35,7 +35,7 @@
     button.dataset.maximized = String(maximized === true);
     button.setAttribute("aria-label", label); button.title = label;
   }
-  // Every way of closing the app (our Close, Alt+F4, the taskbar, File > Quit) asks this page first (electron/main.js). With nothing working it
+  // An explicit Quit (the tray menu, File > Quit, the installer) asks this page first (electron/main.js); our Close, Alt+F4 and the taskbar only hide to the tray. With nothing working it
   // closes at once; otherwise it waits on this dialog. A second ask is answered "hold" while the first dialog stays, without a second dialog.
   let closeConfirmationPending = false;
   function answerCloseRequest() {

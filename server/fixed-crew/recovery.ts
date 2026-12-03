@@ -6,6 +6,9 @@ import { dataRoot, liveFilesProtected, publishConfigFile } from "../config-files
 import { backupInventory, copyBackup, hashBytes, noLinks, saveRecoveryRecord, verifyBackup, type BackupEntry } from "./recovery-backup.ts";
 import type { Workspaces } from "../config.ts";
 import { readFileWithRetry } from "../safe-file.ts";
+import { FULL_QUIT_HINT } from "../full-quit-hint.ts";
+
+const RECOVERY_BLOCKED_NOTICE = `Workspace unavailable. Your old files have been kept. Recovery could not safely finish. Check the data folder. ${FULL_QUIT_HINT}`;
 
 type RecoveryRecord = { version: 1; status: "prepared" | "complete"; archive: string; entries: BackupEntry[]; freshBytes: string };
 export type RecoveryState = { blocked: boolean; recovered: boolean; notice?: string; archive?: string };
@@ -13,7 +16,7 @@ let state: RecoveryState = { blocked: false, recovered: false };
 let launchSafetyHeld = false;
 export function holdLaunchSafety(held = true): void { launchSafetyHeld = held; }
 export function workspaceRecovery(): RecoveryState { return { ...state }; }
-export function blockWorkspaceRecovery(notice = "Workspace unavailable. Your old files have been kept. Recovery could not safely finish. Check the data folder and restart Command Center."): void {
+export function blockWorkspaceRecovery(notice = RECOVERY_BLOCKED_NOTICE): void {
   state = { ...state, blocked: true, notice };
 }
 export function assertWorkspaceRecoveryReady(operation: string): void {
@@ -135,7 +138,7 @@ export function recoverWorkspace(root: string, defaults: (folder: string) => Wor
     saveRecoveryRecord(join(archive, "manifest.json"), record, root);
     return { blocked: false, recovered: true, archive };
   } catch {
-    return { blocked: true, recovered: false, notice: "Workspace unavailable. Your old files have been kept. Recovery could not safely finish. Check the data folder and restart Command Center." };
+    return { blocked: true, recovered: false, notice: RECOVERY_BLOCKED_NOTICE };
   }
 }
 export function initializeWorkspaceRecovery(defaults: (folder: string) => Workspaces): void {

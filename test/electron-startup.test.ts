@@ -227,7 +227,7 @@ test("second-instance focuses the existing window, restoring it first if minimiz
   assert.deepEqual(h.order.filter((entry) => entry === "restore" || entry === "focus"), ["focus"], "not minimized: no restore needed");
   h.setMinimized(true);
   h.app.emit("second-instance");
-  assert.deepEqual(h.order.slice(-2), ["restore", "focus"], "a minimized window must be restored before it is focused");
+  assert.deepEqual(h.order.slice(-3), ["restore", "show", "focus"], "a minimized window must be restored before it is focused");
 });
 
 test("startup split-port guard buffers digits until the newline arrives", async () => {

@@ -44,7 +44,7 @@ export const auditP2Mutations = [
   ["audit-p2-safety-release-confirm","server/main/launch-safety.ts","if (confirmation !== \"allow launches with unreadable process history\")","if (false)"],
   ["audit-p2-safety-release-setter","server/main/launch-safety.ts","held = false; holdLaunchSafety(false);","held = false;"],
   ["audit-p2-safety-release-facts","server/main/launch-safety.ts","  delete next.recoveryHold;","  delete next.recoveryHold; next.uncertain = []; next.live = []; next.blocked = [];"],
-  ["audit-p2-workspace-seed-read-block","server/config.ts","      blockWorkspaceRecovery(\"Workspace unavailable. Your saved workspace could not be read. The original has been kept. Restart the app to try again.\");",""],
+  ["audit-p2-workspace-seed-read-block","server/config.ts","      blockWorkspaceRecovery(`Workspace unavailable. Your saved workspace could not be read. The original has been kept. ${FULL_QUIT_HINT}`);",""],
   ["audit-p2-workspace-seed-retry","server/config.ts","try { bytes = readFileWithRetry(workspacesPath); }","try { bytes = process.getBuiltinModule('fs').readFileSync(workspacesPath); }"],
   ["audit-p2-workspace-write-preserve","server/config.ts","&& !preserveBadFile(target).ok","&& false"],
   ["audit-p2-workspace-initial-read-retry","server/fixed-crew/recovery.ts","return readFileWithRetry(path).toString(\"utf8\");","return readFileSync(path, \"utf8\");"],

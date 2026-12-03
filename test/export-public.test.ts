@@ -1,3 +1,4 @@
+import { exportFiles, excluded } from "../scripts/export-public.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -304,4 +305,33 @@ test("a target folder named with an address and an unreadable pattern file named
   const bad = run(clean, newTarget(), unreadable);
   assert.equal(bad.code, 2, bad.err); noLeak(bad.out + bad.err, "unreadable pattern file");
   assert.match(bad.err, /the pattern file cannot be read \(EISDIR\); nothing is exported unscanned/);
+});
+
+test("real export inventory includes the full updater pack and excludes private output classes", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const files = exportFiles(root, { workingTree: true }).map((file) => file.path);
+  assert.ok(files.length > 1000, `real export FOUND ${files.length} files`);
+  const listed = new Set(files);
+  const candidates = spawnSync("git", ["ls-files", "-z", "-c", "-o", "--exclude-standard"], { cwd: root, encoding: "utf8", windowsHide: true });
+  assert.equal(candidates.status, 0, candidates.stderr);
+  const folders = ["electron/updates/", "public/updates/", "scripts/update-release/", "scripts/export-public/"];
+  for (const folder of folders) {
+    const expected = candidates.stdout.split("\0").filter((file) => file.startsWith(folder));
+    assert.ok(expected.length > 0, `${folder} sources FOUND`);
+    for (const file of expected) assert.ok(listed.has(file), `real export missing ${file}`);
+  }
+  for (const file of ["server/main/update-shutdown.ts", "build/installer.nsh", "scripts/dist-installer.mjs", "scripts/publish-release.mjs", "scripts/export-public.mjs", "package.json", "package-lock.json", "public/index.html", "public/app/11-settings-render.js", "README.md", "CONTRIBUTING.md"]) assert.ok(listed.has(file), `required export FOUND ${file}`);
+  const updateTests = candidates.stdout.split("\0").filter((file) => /^test\/(?:update-|electron-updates)/.test(file));
+  assert.ok(updateTests.length >= 6, "all updater test files FOUND");
+  for (const file of updateTests) assert.ok(listed.has(file), `updater test exported ${file}`);
+  assert.deepEqual(files.filter(excluded), [], "excluded class reached real export inventory");
+  for (const file of ["audits/private.md", "dist/installers/latest.yml", "update-cache/pending/update.exe", "pending/update.exe", "proof-output/check.json", "release-proof.json", "automatic-updates.json", "updates.log", ".leak-patterns.local"]) assert.equal(excluded(file), true, `private class FOUND ${file}`);
+});
+
+test("real exporter excludes tracked update caches, proofs and audits as well as private patterns", () => {
+  const privateFiles = { "audits/private.md": WORD, "update-cache/update.exe": WORD, "proof-output/proof.json": WORD, "release-proof.json": WORD, "automatic-updates.json": WORD, "updates.log": WORD };
+  const repo = makeRepo(privateFiles), target = newTarget();
+  const result = run(repo, target, patternFile());
+  assert.equal(result.code, 0, result.err);
+  for (const file of Object.keys(privateFiles)) assert.equal(existsSync(join(target, file)), false, file);
 });

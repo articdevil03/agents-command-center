@@ -128,7 +128,7 @@ test("P7 startup failure gives plain guidance first and escaped redacted Details
   h.proc.stderr.emit("data", Buffer.from(JSON.stringify({ path: U + "\\EscapedName\\app.ts" }) + `\nError at ${U}\\PrivateName\\app.ts and /home/PrivateName/app.ts\n${U}\\Private Person\\app.ts\nCC_APP_KEY=${key}\napiKey=${token}\n{"api_key":"shortCredential"}\npassword="two word password"\nAuthorization: Bearer sampleCredential\n<script>alert(1)</script> & diagnostics`));
   h.proc.emit("exit", 3); await within(ready, "error page");
   const page = decodeURIComponent(h.loaded.at(-1));
-  assert.match(page, /<h2>Command Center could not start\.<\/h2><p>Close Command Center and open it again\./);
+  assert.match(page, /<h2>Command Center could not start\.<\/h2><p>Choose Quit from the tray menu, then open Command Center again\./);
   const primary = page.slice(page.indexOf("<h2>"), page.indexOf("<details"));
   assert.doesNotMatch(primary, /Error at|exited with code|app.ts|script/);
   assert.match(page, /<details[^>]*><summary>Details<\/summary><pre[^>]*>[^]*&lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; diagnostics[^]*<\/pre><\/details>/);

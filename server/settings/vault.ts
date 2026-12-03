@@ -1,3 +1,4 @@
+import { noteOwnEntryWrite } from "../own-writes.ts";
 import { closeSync, openSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
@@ -54,13 +55,13 @@ export function checkVaultStatus(path: string | null, unlink: typeof unlinkSync 
   let created = false;
   try {
     const fd = openSync(probe, "wx");
-    created = true;
+    created = true; noteOwnEntryWrite(probe);
     closeSync(fd);
   } catch { return "readonly"; }
   finally {
     if (created) {
-      try { unlink(probe); }
-      catch { setTimeout(() => { try { unlink(probe); } catch { /* A unique empty probe may stay locked by a sync tool. */ } }, 100); }
+      try { unlink(probe); noteOwnEntryWrite(probe); }
+      catch { setTimeout(() => { try { unlink(probe); noteOwnEntryWrite(probe); } catch { /* A unique empty probe may stay locked by a sync tool. */ } }, 100); }
     }
   }
   return "connected";

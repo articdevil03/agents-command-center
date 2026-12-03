@@ -1,3 +1,6 @@
+import { assetBytes, digest, metadataFor, parseMetadata, plainBytes, releaseName, retainArtifacts, validateBlockmap, validateBuiltMetadata } from "./update-release/assets.mjs";
+import { scanUpdateMetadata } from "./update-release/scan.mjs";
+import { execFileSync } from "node:child_process";
 import { isMain } from "./is-main.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -125,7 +128,7 @@ export async function buildInstaller() {
     const artifact = `Command Center Setup ${pkg.version}.exe`;
     const env = { ...process.env, CC_INSTALLER_STAGE: stage, CC_INSTALLER_ARTIFACT: artifact, CSC_IDENTITY_AUTO_DISCOVERY: "false" };
     const builder = process.env.CC_INSTALLER_BUILDER ?? builderCli;
-    await run(process.execPath, [builder, "--win", "nsis", "--x64", `--config.directories.output=${stage}`], { env });
+    await run(process.execPath, [builder, "--publish", "never", "--win", "nsis", "--x64", `--config.directories.output=${stage}`], { env });
     const exe = join(stage, "win-unpacked/Command Center.exe");
     const candidate = join(stage, artifact);
     const successRecord = join(stage, "runtime-proof-success.json");
@@ -137,29 +140,33 @@ export async function buildInstaller() {
     assertPackageClean(join(stage, "win-unpacked/resources/app"));
     await scanPackaged(join(stage, "win-unpacked/resources/app"));
     assertRuntimeProofRecord(successRecord, candidate, runId, proofStartedAt);
+    step = "validate update artifacts";
+    const installer = plainBytes(candidate), blockmap = plainBytes(candidate + ".blockmap");
+    validateBuiltMetadata(parseMetadata(plainBytes(join(stage, "latest.yml"))), pkg, artifact, installer);
+    validateBlockmap(blockmap, installer.length);
+    const metadataFiles = scanUpdateMetadata(join(stage, "win-unpacked/resources"), stage, installerPatterns());
+    const proofRecord = JSON.parse(readFileSync(successRecord, "utf8"));
+    const name = releaseName(pkg.version), safeMetadata = Buffer.from(JSON.stringify(metadataFor(pkg.version, name, installer), null, 2) + "\n");
+    const assets = { [name]: installer, [name + ".sha256"]: Buffer.from(`${sha256(installer)}  ${name}\n`), [name + ".blockmap"]: blockmap, "latest.yml": safeMetadata };
+    const { scanFiles } = await import("./export-public/scan.mjs");
+    if (scanFiles(Object.entries(assets).filter(([path]) => !path.endsWith(".exe")).map(([path, bytes]) => ({ path, bytes })), installerPatterns()).size) throw new Error("Release metadata scan failed.");
+    let sourceCommit = null, sourceClean = false;
+    try { sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim(); sourceClean = !execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim(); } catch { /* Publication refuses a build without a source commit. */ }
+    const scanRequired = existsSync(resolve(process.env.CC_EXPORT_PATTERNS ?? join(root, PATTERN_FILE_NAME)));
+    const receipt = { version: pkg.version, sourceCommit, sourceClean, proof: proofRecord, scan: { clean: scanRequired, metadataFiles },
+      assets: Object.fromEntries(Object.entries(assets).map(([path, bytes]) => [path, digest(bytes)])) };
     step = "publish";
-    const hash = sha256(readFileSync(candidate));
+    const hash = sha256(installer);
     const output = join(dist, "installers");
     mkdirSync(output, { recursive: true });
     const destination = join(output, artifact);
-    // All build/proof/scan work finishes before either public file is changed.
-    const sidecar = join(output, `${artifact}.${process.pid}.sha256.tmp`);
-    writeFileSync(sidecar, `${hash}  ${artifact}\n`);
-    try {
-      // Remove the old hash before replacing its installer, so interrupted publication
-      // can never pair a new installer with the previous release's checksum.
-      if (existsSync(destination + ".sha256")) unlinkSync(destination + ".sha256");
-      renameSync(candidate, destination);
-      try { renameSync(sidecar, destination + ".sha256"); }
-      catch (error) { throw new Error(`could not publish checksum ${sidecar} to ${destination}.sha256 for installer ${destination}: ${error.message}`, { cause: error }); }
-      const actualHash = sha256(readFileSync(destination));
-      assert.equal(readFileSync(destination + ".sha256", "utf8"), `${actualHash}  ${artifact}\n`, `published checksum mismatch: ${destination} and ${destination}.sha256`);
-      published = true;
-    } catch (error) {
-      // A filesystem failure while publishing names the step and the code only (its path would name the installer folder).
+    try { retainArtifacts(output, artifact, pkg.version, installer, blockmap, receipt); }
+    catch (error) {
       if (error?.syscall && !error.exitCode) throw Object.assign(new Error(`publishing the installer failed (${error.code ?? error.name})`), { exitCode: 2, cause: error });
       throw error;
-    } finally { if (existsSync(sidecar)) unlinkSync(sidecar); }
+    }
+    assetBytes(output, pkg.version);
+    published = true;
     console.log(`SHA-256 ${hash}\nInstaller: ${destination}`);
     return destination;
   } catch (error) { throw tag(error, step); }

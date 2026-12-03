@@ -115,7 +115,7 @@ test("real repo: an independent walk of server/ and public/ finds every file's t
   const entries = new Set<string>();
   for (const file of physical) {
     const parts = file.split("/");
-    const entry = parts.length === 2 || (["fixed-crew", "first-run", "workflow-gates", "work-rules", "gates", "memory"].includes(parts[1]) && parts.length === 3) ? file : parts[1] === "app" ? "public/app.js" : parts[1] === "main" ? "server/index.ts" : `server/${parts[1]}.ts`;
+    const entry = parts.length === 2 || (["fixed-crew", "first-run", "workflow-gates", "work-rules", "gates", "memory", "updates"].includes(parts[1]) && parts.length === 3) ? file : parts[1] === "app" ? "public/app.js" : parts[1] === "main" ? "server/index.ts" : `server/${parts[1]}.ts`;
     entries.add(entry);
     let text = repoFile(file);
     if (entry === "public/app.js" && parts.length > 2) text = text.slice(text.indexOf("\n", text.indexOf('"use strict";')) + 1);
@@ -158,4 +158,13 @@ test("sidebar details split loads once between the seat view and needs-you scrip
   assert.ok(scripts.indexOf("public/app/08-seat-view-details.js") < scripts.indexOf(part));
   assert.ok(scripts.indexOf(part) < scripts.indexOf("public/app/09-needs-you-stopping.js"));
   assert.equal((appSource().match(/function renderSide\(\)/g) ?? []).length, 1);
+});
+
+test("updates are individual source entries and load once before Settings with their stylesheet", () => {
+  const scripts = pageScripts(), styles = pageStyles(), files = sourceFiles();
+  assert.equal(scripts.filter((file) => file === "public/updates/ui.js").length, 1);
+  assert.equal(styles.filter((file) => file === "public/updates/updates.css").length, 1);
+  assert.ok(scripts.indexOf("public/updates/ui.js") < scripts.indexOf("public/app/11-settings-render.js"));
+  assert.ok(files.includes("public/updates/ui.js"));
+  assert.equal(sourceText("public/updates/ui.js"), repoFile("public/updates/ui.js"));
 });

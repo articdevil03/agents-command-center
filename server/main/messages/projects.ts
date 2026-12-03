@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { FULL_QUIT_HINT } from "../../full-quit-hint.ts";
+import { noteOwnEntryWrite } from "../../own-writes.ts";
 import type { WebSocket } from "ws";
 import { validateNewName } from "../tab-names.ts";
 import { writeProjectRules } from "../../project-rules.ts";
@@ -62,7 +65,11 @@ export function createProject(ws: WebSocket, message: any, options: {
   }
   setSelectedTabId(tabId); broadcast(stateMessage()); void refreshTabDetails(tabId);
   // After the save: a rules file that cannot be written is reported, never a reason to undo the project.
-  if (message.projectOnly === true) ws.send(JSON.stringify({ type: "projectRules", tabId, ...writeProjectRules(tabFolder, name) }));
+  if (message.projectOnly === true) {
+    const rules = writeProjectRules(tabFolder, name);
+    if (rules.outcome === "added") noteOwnEntryWrite(join(tabFolder, "AGENTS.md"));
+    ws.send(JSON.stringify({ type: "projectRules", tabId, ...rules }));
+  }
   return;
 }
 function onRenameProject(ws: WebSocket, message: any): void {
@@ -89,7 +96,11 @@ function onAddTab(ws: WebSocket, message: any): void {
   const name = validateNewName(message.name, project.tabs, "tab");
   const tab = fixedTab(tabId, name, folder, message);
   const draft = saveWorkspaceDraft(); draft.projects.find((item) => item.id === projectId)!.tabs.push(tab); syncWorkspace(draft); setSelectedTabId(tabId); broadcast(stateMessage()); void refreshTabDetails(tabId);
-  if (message.projectOnly === true) ws.send(JSON.stringify({ type: "projectRules", tabId, ...writeProjectRules(folder, project.name) }));
+  if (message.projectOnly === true) {
+    const rules = writeProjectRules(folder, project.name);
+    if (rules.outcome === "added") noteOwnEntryWrite(join(folder, "AGENTS.md"));
+    ws.send(JSON.stringify({ type: "projectRules", tabId, ...rules }));
+  }
   return;
 }
 function onRenameTab(ws: WebSocket, message: any): void {
@@ -134,7 +145,7 @@ function onChangeFolder(ws: WebSocket, message: any): void {
   } catch {
     if (!persisted) throw new Error("Could not save the folder change. Your previous folder and session have been kept.");
     broadcast(stateMessage());
-    throw new Error("Your new folder was saved and the previous session stopped, but folder details could not refresh. Close Command Center and open it again.");
+    throw new Error(`Your new folder was saved and the previous session stopped, but folder details could not refresh. ${FULL_QUIT_HINT}`);
   }
   broadcast(stateMessage()); void refreshTabDetails(message.tabId); return;
 }

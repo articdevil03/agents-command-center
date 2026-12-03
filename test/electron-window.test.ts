@@ -40,11 +40,12 @@ test("preload exposes the folder picker, Obsidian-only opener and the window but
     ipcRenderer: {
       invoke: (...args) => { calls.push(args); return Promise.resolve(args[0] === "cc:pick-folder" ? "C:/Picked" : { ok: true }); },
       on: (channel, listener) => listeners.set(channel, listener),
+      removeListener: (channel, listener) => { if (listeners.get(channel) === listener) listeners.delete(channel); },
     },
   };
   runInNewContext(readFileSync("electron/preload.cjs", "utf8"), { require: (name) => { assert.equal(name, "electron"); return electron; } });
   assert.equal(exposed.name, "cc");
-  assert.deepEqual(Object.keys(exposed.api), ["appKey", "pickFolder", "openObsidian", "minimizeWindow", "toggleMaximizeWindow", "closeWindow", "isWindowMaximized", "onWindowMaximized", "onCloseRequested", "answerClose", "canSaveMemoryExport", "saveMemoryExport"]);
+  assert.deepEqual(Object.keys(exposed.api), ["appKey", "pickFolder", "openObsidian", "minimizeWindow", "toggleMaximizeWindow", "closeWindow", "isWindowMaximized", "onWindowMaximized", "onCloseRequested", "answerClose", "canSaveMemoryExport", "saveMemoryExport", "updateStatus", "checkForUpdates", "setAutomaticUpdates", "updateNow", "updateLater", "onUpdateStatus"]);
   assert.equal(await exposed.api.pickFolder(), "C:/Picked");
   assert.deepEqual(await exposed.api.openObsidian("obsidian://open?path=C%3A%5Cnotes"), { ok: true });
   assert.deepEqual(await exposed.api.appKey(), { ok: true }); await exposed.api.minimizeWindow(); await exposed.api.toggleMaximizeWindow(); await exposed.api.closeWindow(); await exposed.api.isWindowMaximized(); await exposed.api.answerClose("hold");
@@ -59,6 +60,16 @@ test("preload exposes the folder picker, Obsidian-only opener and the window but
   assert.deepEqual(seen, [[true], [false], [false], [false]], "the page gets exactly one true/false per change, never the IPC event");
   listeners.get("cc:close-requested")(ipcEvent, "anything");
   assert.deepEqual(asked, [[]], "a close request reaches the page once, carrying nothing (never the IPC event)");
+  const updateStart = calls.length;
+  await exposed.api.updateStatus(); await exposed.api.checkForUpdates(); await exposed.api.setAutomaticUpdates(false);
+  await exposed.api.updateNow(); await exposed.api.updateLater();
+  assert.deepEqual(calls.slice(updateStart), [["cc:updates", "status"], ["cc:updates", "check-now"], ["cc:updates", "set-automatic", false], ["cc:updates", "update-now"], ["cc:updates", "later"]]);
+  const updates = [];
+  const unsubscribe = exposed.api.onUpdateStatus((...args) => updates.push(args));
+  listeners.get("cc:update-status")(ipcEvent, { status: "ready" });
+  assert.deepEqual(updates, [[{ status: "ready" }]], "the update bridge never exposes the IPC event");
+  unsubscribe(); assert.equal(listeners.has("cc:update-status"), false);
+
 });
 
 test("the window has no title strip, no native buttons and no menu row: every menu shortcut kept, and the page's own buttons drive the window", async () => {
@@ -89,15 +100,15 @@ test("the window has no title strip, no native buttons and no menu row: every me
   assert.equal(handler("cc:window-is-maximized")(fromPage), false);
   assert.deepEqual(windowCalls(), ["minimize", "maximize", "unmaximize"], "the maximize button maximizes, then restores");
   assert.deepEqual(h.toPage, [["cc:window-maximized", true], ["cc:window-maximized", false]], "each maximize and restore tells the page");
-  // Close goes through the normal path: the page is asked first (nothing working here, so it answers "close"), then the "close"
-  // handler saves the bounds, and "closed" stops the server.
+  // The page's X hides the same window without asking or stopping work.
   assert.equal(h.files.has("test-data/window-bounds.json"), false);
   handler("cc:window-close")(fromPage);
-  assert.deepEqual(h.toPage.at(-1), ["cc:close-requested"], "the page is asked before the window closes");
-  handler("cc:close-answer")(fromPage, "close");
-  assert.deepEqual(windowCalls().slice(-2), ["close", "close"], "close(), never destroy(): asked once, then closed");
-  assert.deepEqual(JSON.parse(h.files.get("test-data/window-bounds.json") ?? "null"), { width: 1500, height: 950, x: 30, y: 20 }, "the bounds were saved on the way out");
-  assert.deepEqual(h.sent, ["shutdown"], "closing the window stops the server");
+  assert.equal(h.toPage.some(([channel]) => channel === "cc:close-requested"), false);
+  assert.deepEqual(windowCalls().slice(-1), ["close"]);
+  assert.equal(h.win.isVisible(), false);
+  assert.equal(h.win.isDestroyed(), false);
+  assert.deepEqual(JSON.parse(h.files.get("test-data/window-bounds.json") ?? "null"), { width: 1500, height: 950, x: 30, y: 20 });
+  assert.deepEqual(h.sent, [], "hiding leaves the server running");
 });
 
 // The loading and error pages have no title bar either: they carry the app's own minimize, maximize/restore and close buttons.
@@ -208,7 +219,7 @@ test("the main window never leaves the app: file drops, javascript: and custom s
 
 test("every IPC handler answers the main window's page only: another sender gets nothing and nothing happens", async () => {
   const { h } = await readyShell();
-  const channels = ["cc:app-key", "cc:pick-folder", "cc:open-obsidian", "cc:window-minimize", "cc:window-toggle-maximize", "cc:window-close", "cc:window-is-maximized", "cc:close-answer", "cc:save-memory-export"];
+  const channels = ["cc:app-key", "cc:pick-folder", "cc:open-obsidian", "cc:window-minimize", "cc:window-toggle-maximize", "cc:window-close", "cc:window-is-maximized", "cc:close-answer", "cc:save-memory-export", "cc:updates"];
   assert.deepEqual([...h.ipcHandlers.keys()].sort(), [...channels].sort(), "every registered handler is covered here");
   const orderBefore = [...h.order];
   for (const channel of channels) {

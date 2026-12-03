@@ -34,7 +34,7 @@ Command Center is local mission control for the AI coding tools you already use.
 
 ### Install (Windows)
 
-Download the installer from the [Releases page](../../releases) (version 1.0.0 is published). It is built with `npm run dist:installer`. The installer is unsigned, so Windows SmartScreen may show "Windows protected your PC". Choose **More info**, then **Run anyway** if you trust the download. SmartScreen appearance on another PC: **NOT VERIFIED**.
+Download the installer from the [Releases page](../../releases) (choose the latest stable release). It is built with `npm run dist:installer`. The installer is unsigned, so Windows SmartScreen may show "Windows protected your PC". Choose **More info**, then **Run anyway** if you trust the download. SmartScreen appearance on another PC: **NOT VERIFIED**.
 
 No Node, npm, git or terminal is needed to install Command Center. It installs for your Windows user, without admin rights, under `%LOCALAPPDATA%\Programs\command-center`. Uninstalling keeps your saved data and removes only tools it can confirm Command Center installed, leaving other files and linked targets alone and reporting leftovers.
 
@@ -77,7 +77,7 @@ Work rules are the crew's editable instructions. In **Settings > Work rules**, a
 ## Privacy and safety
 
 - The server binds to `127.0.0.1` only. The live connection and every change need a per-launch key; loading the page and its images does not.
-- No telemetry. Command Center sends nothing anywhere; the agent CLIs talk to their own providers as they normally do.
+- No telemetry. Installed desktop copies can check GitHub for updates and download installers. Automatic updates start on and can be turned off in Settings > Updates. Manual Check now remains available. The agent CLIs talk to their own providers as they normally do.
 - Each tab picks a permission mode, from **Ask before edits** (the leader asks before edits, commands and launching seats that can write; a Codex leader asks only about commands Codex judges unsafe) to **Bypass permissions** (runs everything without asking). The mode picker says what each mode does for that tab's CLI. ACP leaders always run in full access, and an ACP CLI on a crew seat needs your confirmation once. With an OpenCode leader, a mode change waits until the running turn ends, because OpenCode reads its permission rules once at the start of a turn.
 - No CLI's read-only mode is treated as a real boundary.
 - Keys in Command Center's own credential store are encrypted by Windows and handed to the tool when it starts. OpenCode Go sign-in instead sends the key privately to OpenCode, which manages its own credential persistence. The Windows-encryption guarantee does not cover OpenCode's store. Command Center keeps keys out of logs and chat; vendor storage encryption has not been verified.
@@ -153,7 +153,7 @@ Setup accepts names containing a letter or number in any script while keeping a 
 
 The desktop waits up to 60 seconds for server readiness. If that deadline expires, startup waits for its owned server to stop or reports that cleanup could not be confirmed; a late readiness message cannot reopen startup. Closing during initialization latches shutdown until services can drain safely, once, and prevents the server from becoming ready.
 
-If startup fails, the window first says to close Command Center and open it again. Expand **Details** for HTML-escaped diagnostics with user-folder names and recognized credentials redacted.
+If startup fails, the window first says to choose Quit from the tray menu, then open Command Center again. Expand **Details** for HTML-escaped diagnostics with user-folder names and recognized credentials redacted.
 
 ## Workspaces and old data
 
@@ -194,7 +194,7 @@ The server reads and validates `config/workspaces.json`. The data model is:
 
 Each tab's `fixedCrew` holds its choices for the 18 fixed positions; a position left out of `preferences` is unassigned. `source` is `user` for a model you picked and `auto` for one Auto assign filled or an empty position. `crew`, `steps` and `lookPause` stay in the file only to keep its shape: they are always empty and `false`. The server refuses unknown fields and unknown positions in a tab's crew, and a crew saved by a newer version of the app is never overwritten.
 
-A fresh install initially saves one empty example project with one tab whose 18 positions are unassigned. Startup and CLI discovery fill automatic positions from installed tools; explicitly user-cleared positions stay empty. Legacy tabs (a tab with its own seats, roles, template or process) are not converted into fixed tabs. When the data folder holds an older-format `workspaces.json`, or older files next to it, the server first copies the old files (`config/workspaces.json`, `config/projects.json`, `config/setups.json`, `config/launch-safety.json`, `requests.json` and the `avatars` folder) into `backups/fixed-crew-v1-<time>-<id>/` inside the data folder and checks every copy byte by byte. Only then does it write the fresh example workspace and a marker file (`config/fixed-crew-recovery.json`). Chats, logs and tasks are left where they are. If the copy or the check fails, nothing is replaced: the app says "Workspace unavailable. Your old files have been kept.", and workspace changes, chat, runs and task actions stay blocked until the problem is fixed and the app is restarted. A workspace saved in a newer fixed format is never replaced. An empty, missing or unreadable workspace is not an unconditional reset to the example. With a completed recovery marker, a missing, unreadable or legacy-format workspace blocks startup changes with "Workspace unavailable". The workspace, recovery marker, backups, chats, logs and tasks are preserved for inspection; the app does not silently replace them. The `.bad-<time>` copy and example fallback in config seeding is only reachable when recovery reports neither blocked nor recovered. An unreadable `requests.json` is kept as a bad copy and the request list starts empty.
+A fresh install initially saves one empty example project with one tab whose 18 positions are unassigned. Startup and CLI discovery fill automatic positions from installed tools; explicitly user-cleared positions stay empty. Legacy tabs (a tab with its own seats, roles, template or process) are not converted into fixed tabs. When the data folder holds an older-format `workspaces.json`, or older files next to it, the server first copies the old files (`config/workspaces.json`, `config/projects.json`, `config/setups.json`, `config/launch-safety.json`, `requests.json` and the `avatars` folder) into `backups/fixed-crew-v1-<time>-<id>/` inside the data folder and checks every copy byte by byte. Only then does it write the fresh example workspace and a marker file (`config/fixed-crew-recovery.json`). Chats, logs and tasks are left where they are. If the copy or the check fails, nothing is replaced: the app says "Workspace unavailable. Your old files have been kept.", and workspace changes, chat, runs and task actions stay blocked until the problem is fixed and Command Center is fully quit (tray icon, Quit) and opened again. A workspace saved in a newer fixed format is never replaced. An empty, missing or unreadable workspace is not an unconditional reset to the example. With a completed recovery marker, a missing, unreadable or legacy-format workspace blocks startup changes with "Workspace unavailable". The workspace, recovery marker, backups, chats, logs and tasks are preserved for inspection; the app does not silently replace them. The `.bad-<time>` copy and example fallback in config seeding is only reachable when recovery reports neither blocked nor recovered. An unreadable `requests.json` is kept as a bad copy and the request list starts empty.
 
 Project IDs and tab IDs are lowercase slugs. Tab IDs must be unique across all projects. A seat key is `<tabId>.<slotId>` and is used for its logs and history. A run has its own unique run ID. Only one fixed execution (one worker run) is reserved or running at a time, across the app.
 
@@ -273,3 +273,23 @@ The Git exclude rule for `.command-center-scratch/` stays in the repository's ow
 A normal push includes ancestor commits, including local checkpoint commits. The app does not rewrite history to remove them.
 
 Before first approval, an empty `plan.shipping` does not choose the card default. Plan text and the Leader say "choose what ships on the plan card" without promising local-only work, commit or push. The Leader names a preselection only after reading the current task offer/shipping facts.
+
+The desktop window closes to the tray. Your server, running agents, page and unsent text stay open. Click the tray icon or choose Open to return to the same window. To stop Command Center, choose Quit from the tray menu or File > Quit; the existing work warning still applies. Closing and reopening the window does not restart the server.
+
+## Desktop updates and releases
+
+The installed Windows app checks after startup and every six hours when Automatic updates is on. Downloading never restarts your session. A ready notice offers **Update now** and **Later**. Later dismisses the notice; Settings keeps Update now. Installation requires Update now or a later ordinary Quit that starts with no work running. Busy work delays installation. Turning automatic updates off also prevents installation on Quit. Browser, portable and development runs have no update controls.
+
+To build a release, use a clean public checkout and run `npm run dist:installer`. Builds use `--publish never`. The build runs runtime proof and packaged scans before retaining the installer, SHA-256 sidecars, blockmaps, `latest.yml` and the local `release-proof.json` receipt under `dist/installers/`. Private release builds require the owner's nonempty local leak-pattern list. A build without that list is not publishable. Keep proof output and update caches private.
+
+The local installer stays `Command Center Setup 1.1.0.exe`. Upload only the byte-identical `Command-Center-Setup-1.1.0.exe`, its `.sha256` and `.blockmap`, and `latest.yml`. Metadata and both hashes are checked against the verified bytes. The receipt stays local.
+
+```sh
+node scripts/publish-release.mjs --assets dist/installers --repo-dir . --commit <exact-public-commit>
+# Only after packaged upgrade proof, approval and reviews:
+node scripts/publish-release.mjs --assets dist/installers --repo-dir . --commit <exact-public-commit> --publish
+```
+
+The default command is local preflight only. The explicit publish action creates a draft in `articdevil03/agents-command-center`, verifies all four uploaded names and downloaded bytes, then marks it stable and latest. A failed upload check leaves a draft. The source tree must be clean at the same public commit recorded by the build, with origin pointing to that repository. The installer is unsigned; checksums do not establish a verified Windows publisher identity.
+
+The public exporter requires a new or empty destination and creates a fresh single-commit repository. Export to a new staging folder, scan it, then transfer its payload into the existing public working tree while preserving that tree's `.git` and history. Never force-push the fresh export history. Build and release from the clean public checkout after the reviewed payload is committed.

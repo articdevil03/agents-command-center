@@ -118,7 +118,7 @@
     box.classList.toggle("keyoff", keyRefused);
     box.dataset.conn = keyRefused ? "key-refused" : connState;
     const electron = Boolean(window.cc && typeof window.cc.appKey === "function");
-    const refused = electron ? "Command Center did not accept this window's key. Close Command Center and open it again."
+    const refused = electron ? "Command Center did not accept this window's key. Choose Quit from the tray menu, then open Command Center again."
       : "Command Center did not accept this tab's key. It may have restarted with a new one. Reopen the current local launch link: the address it printed or opened when it started, ending in #key=.";
     box.innerHTML = keyRefused ? `<span data-key-refused>${refused}</span>`
       : connState === "connecting" ? '<span class="spin" aria-hidden="true"></span>Connecting to Command Center…'

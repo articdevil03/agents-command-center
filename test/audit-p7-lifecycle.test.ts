@@ -70,7 +70,7 @@ test("P7 second launch focuses failed startup but relaunches during actual shutd
   fire(h, 60_000); h.proc.exitCode = 0; h.proc.emit("exit", 0);
   await within(pending, "failure page");
   h.setMinimized(true); h.app.emit("second-instance");
-  assert.deepEqual(h.order.slice(-2), ["restore", "focus"]);
+  assert.deepEqual(h.order.slice(-3), ["restore", "show", "focus"]);
   h.app.emit("before-quit", { preventDefault() {} }); await tick();
   assert.equal(h.relaunches.length, 0, "focusing did not queue a relaunch");
   const closing = await running(); closing.stopServer(); closing.app.emit("second-instance");
@@ -81,7 +81,7 @@ test("P7 second launch focuses failed startup but relaunches during actual shutd
 
 test("P7 a session stopping after readiness has an accurate plain heading", async () => {
   const h = await running(); h.proc.emit("exit", 2);
-  assert.match(decodeURIComponent(h.loaded.at(-1)), /<h2>Command Center stopped\.<\/h2><p>Close Command Center and open it again\.<\/p>/);
+  assert.match(decodeURIComponent(h.loaded.at(-1)), /<h2>Command Center stopped\.<\/h2><p>Choose Quit from the tray menu, then open Command Center again\.<\/p>/);
   assert.doesNotMatch(decodeURIComponent(h.loaded.at(-1)), /could not start/);
 });
 

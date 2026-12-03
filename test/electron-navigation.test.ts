@@ -139,7 +139,7 @@ test("server death after readiness displays an error in the window", async () =>
   assert.equal(h.loaded.at(-1), "http://127.0.0.1:51234");
   h.proc.emit("exit", 7);
   assert.match(decodeURIComponent(h.loaded.at(-1)), /Server stopped \(code 7\)/);
-  assert.match(decodeURIComponent(h.loaded.at(-1)), /Close and reopen/);
+  assert.match(decodeURIComponent(h.loaded.at(-1)), /Quit from the tray menu/);
   h.proc.emit("error", new Error("server spawn failed"));
   assert.match(decodeURIComponent(h.loaded.at(-1)), /server spawn failed/);
   h.stopServer();

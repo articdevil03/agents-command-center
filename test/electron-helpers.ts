@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { EventEmitter } from "node:events";
 import { pathToFileURL } from "node:url";
+import { dirname, resolve } from "node:path";
+import { createHash } from "node:crypto";
 
 // electron/main.js and the modules it imports, joined in ESM evaluation order (an imported module before its importer, main.js last), so
 // the harness below runs them as ONE program. Their imports are stripped there, so every import sits on one line and every export is a declaration.
@@ -11,7 +13,7 @@ function joinedSource(file = "main.js", seen = new Set<string>()): string {
   if (seen.has(file)) return "";
   seen.add(file);
   const text = readFileSync(`electron/${file}`, "utf8").replaceAll("\r\n", "\n");
-  return [...text.matchAll(/^import .* from "\.\/([\w-]+\.js)";$/gm)].map((m) => joinedSource(m[1], seen)).join("") + text + "\n";
+  return [...text.matchAll(/^import .* from "(\.\/[\w./-]+\.js)";$/gm)].map((m) => joinedSource(resolve("electron", dirname(file), m[1]).slice(resolve("electron").length + 1).replaceAll("\\", "/"), seen)).join("") + text + "\n";
 }
 export const source = joinedSource();
 // Execute the real pure functions only. No Electron app, window, or process spawn.
@@ -42,16 +44,22 @@ export const { parseServerPort, sanitizeWindowBounds, readWindowBounds, writeWin
 
 // Execute the production wiring with event/IO dependencies, no DOM or Electron runner.
 export let keyCount = 0;
-export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReadyFile, smokeStopFile, smokeDataDir, inheritedDiscoverySkip = false, noticeTesting = false, lifecycle = false, noticeFault = "", pendingNoticeLoad = false, pendingMessageBox = false, openExternal }: { [key: string]: any } = {}) {
+export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReadyFile, smokeStopFile, smokeDataDir, inheritedDiscoverySkip = false, noticeTesting = false, lifecycle = false, noticeFault = "", pendingNoticeLoad = false, pendingMessageBox = false, trayFault = false, trayIconEmpty = false, trayNotice = false, trayNoticeFault = false, openExternal, updateTesting = false, updateLoader, updateMarker = true, updateNoticed = false, updatePreference, updateStream }: { [key: string]: any } = {}) {
   const timers = new Map();
   const intervals = new Map();
   const files = new Map();
+  if (updatePreference !== undefined) files.set("test-data/automatic-updates.json", updatePreference);
+  if (updateNoticed) files.set("test-data/updates.log", JSON.stringify({ operation: "notice", version: "1.2.0", result: "shown" }) + "\n");
   const userDataPaths = [];
   let userDataPath = "test-data";
   let quitAccepted = false;
+  let visible = true;
+  const trays = [];
+  const hooks = new Map();
+  if (trayNotice) files.set("test-data/tray-notice.json", JSON.stringify({ shown: true }));
   const order = [];
   const app = Object.assign(new EventEmitter(), {
-    getPath: () => userDataPath,
+    getPath: () => userDataPath, isPackaged: updateTesting, getVersion: () => "1.1.0",
     setPath: (key, value) => { userDataPaths.push([key, value]); if (key === "userData") userDataPath = value; },
     whenReady: () => ({ then: (fn) => { ready = fn; return { catch: (fn) => { startupFailure = fn; } }; } }),
     quit: () => {
@@ -63,6 +71,8 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
       if (!prevented) {
         quitAccepted = true;
         for (const window of BrowserWindowMock.getAllWindows()) window.close();
+        app.emit("will-quit");
+        app.emit("quit");
       }
     },
     requestSingleInstanceLock: () => { order.push("lock"); return lockAcquired; },
@@ -96,7 +106,9 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
   const messageResolvers: Array<(value: { response: number }) => void> = [];
   let folderDialogResult = { canceled: false, filePaths: ["C:/Chosen"] };
   const env = { CC_TEST_FORCE_PACKAGED: "1", NODE_TEST_CONTEXT: "child-v8" };
-  if (noticeTesting) delete env.NODE_TEST_CONTEXT;
+  if (noticeTesting || updateTesting) delete env.NODE_TEST_CONTEXT;
+  if (updateTesting) delete env.CC_TEST_FORCE_PACKAGED;
+  if (updateTesting && updateMarker) files.set("C:/bundled/.cc-nsis-install.ini", "[CommandCenter]\nAppId=com.agents.command-center\nInstallDir=C:/bundled\n");
   if (smokeStopFile) env.CC_SMOKE_STOP_FILE = smokeStopFile;
   if (inheritedDiscoverySkip) env.CC_SKIP_DISCOVERY = "1";
   if (smokeReadyFile) Object.assign(env, {
@@ -112,7 +124,9 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
   const win = Object.assign(new EventEmitter(), {
     webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: (fn) => { popup = fn; }, send: (channel, ...args) => toPage.push([channel, ...args]), getURL: () => loaded.at(-1) ?? "", reload: () => order.push("reload") }),
     loadURL: (url) => { loaded.push(url); }, isDestroyed: () => lifecycle && windowGone,
-    isMinimized: () => minimized, restore: () => order.push("restore"), focus: () => order.push("focus"),
+    isMinimized: () => minimized, restore: () => { minimized = false; order.push("restore"); }, focus: () => order.push("focus"),
+    isVisible: () => visible, show: () => { visible = true; order.push("show"); }, hide: () => { visible = false; order.push("hide"); },
+    hookWindowMessage: (message, callback) => hooks.set(message, callback),
     setMenuBarVisibility: (visible) => order.push(`menuBar:${visible}`),
     minimize: () => order.push("minimize"), isMaximized: () => maximized,
     maximize: () => { order.push("maximize"); maximized = true; win.emit("maximize"); },
@@ -123,6 +137,7 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
     close: () => { order.push("close"); let held = false; win.emit("close", { preventDefault() { held = true; } }); if (held) order.push("close-held"); else win.emit("closed"); },
     destroy: () => { order.push("destroy"); win.emit("closed"); },
   });
+  win.webContents.mainFrame = { url: "http://127.0.0.1:51234/" };
   let popup;
   const allClosed = () => { if (lifecycle && !quitAccepted && !BrowserWindowMock.getAllWindows().length) app.emit("window-all-closed"); };
   win.on("closed", () => { windowGone = true; });
@@ -162,15 +177,26 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
   // Registered before production's closed listener, but invoked after all of them have run.
   const originalEmit = win.emit.bind(win);
   win.emit = (event, ...args) => { const result = originalEmit(event, ...args); if (event === "closed") allClosed(); return result; };
-  const api = runInNewContext(source.replace(/^import .*;$/gm, "")
+  const api = runInNewContext(source.replaceAll('import("electron-updater")', "loadUpdaterModule()").replace(/^import .*;$/gm, "")
     .replace(/const root = .*;/, 'const root = "test-root";').replaceAll("export ", "") +
-    ";({ startServer, stopServer, MIN_WIDTH, MIN_HEIGHT, wireNavigationPolicy, getProcess: () => serverProcess })", {
+    ";({ startServer, stopServer, MIN_WIDTH, MIN_HEIGHT, wireNavigationPolicy, getProcess: () => serverProcess, getUpdates: () => updates, getLifecycle: () => lifecycle, trayAvailable: () => trayController?.available() ?? false })", {
     app, console: { error() {} }, BrowserWindow: BrowserWindowMock,
+    nativeImage: { createFromPath: () => ({ isEmpty: () => trayIconEmpty }) },
+    Tray: function(path) {
+      if (trayFault) throw new Error("tray unavailable");
+      const tray = Object.assign(new EventEmitter(), {
+        path, destroyed: false, menu: [], balloons: [],
+        setToolTip(value) { this.tooltip = value; }, setContextMenu(menu) { this.menu = menu; },
+        destroy() { this.destroyed = true; },
+        displayBalloon(value) { if (trayNoticeFault) throw new Error("notification unavailable"); this.balloons.push(value); },
+      });
+      trays.push(tray); return tray;
+    },
     Menu: { setApplicationMenu: (menu) => menus.push(menu), buildFromTemplate: (template) => template },
     screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] }, shell: { openExternal: openExternal ? (url) => { external.push(url); return openExternal(url); } : (url) => external.push(url) },
     ipcMain: { handle: (channel, handler) => ipcHandlers.set(channel, handler) },
-    session: { defaultSession: { setPermissionRequestHandler: (fn) => { permissionHandlers.request = fn; }, setPermissionCheckHandler: (fn) => { permissionHandlers.check = fn; } } },
-    randomBytes: (size) => ({ toString: (encoding) => (assert.equal(size, 32) ?? assert.equal(encoding, "hex") ?? String(++keyCount).padStart(2, "0").repeat(32)) }),
+    session: { fromPartition: () => ({ webRequest: { onBeforeRequest: (_filter, handler) => { permissionHandlers.updates = handler; } } }), defaultSession: { setPermissionRequestHandler: (fn) => { permissionHandlers.request = fn; }, setPermissionCheckHandler: (fn) => { permissionHandlers.check = fn; } } },
+    randomBytes: (size) => ({ toString: (encoding) => (assert.ok([16, 32].includes(size)) ?? assert.equal(encoding, "hex") ?? String(++keyCount).padStart(2, "0").repeat(size)) }),
     dialog: {
       showOpenDialog: async (parent, options) => { dialogCalls.push(options); parents.push(parent); return folderDialogResult; },
       // showMessageBox(parent, options) or, with no parent window, showMessageBox(options). A pending box waits for answerMessageBox.
@@ -179,13 +205,16 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
         return pendingMessageBox ? new Promise((resolve) => { messageResolvers.push(resolve); }) : { response: messageChoice };
       },
     },
-    pathToFileURL, URL,
-    join: (...parts) => parts.join("/"), readFileSync: () => JSON.stringify(savedBounds),
+    createReadStream: (file) => updateStream ? updateStream(file, files) : (async function* () { yield Buffer.from(files.get(file) ?? ""); })(),
+    pathToFileURL, URL, dirname, resolve, createHash, loadUpdaterModule: updateLoader,
+    lstatSync: (file) => { if (!files.has(file)) throw Object.assign(new Error("Missing"), { code: "ENOENT" }); return { isFile: () => true, isSymbolicLink: () => false, size: Buffer.byteLength(files.get(file)) }; },
+    realpathSync: (file) => file.replaceAll("\\", "/"), appendFileSync: (file, data) => files.set(file, (files.get(file) ?? "") + data),
+    join: (...parts) => parts.join("/"), readFileSync: (file) => files.has(file) ? files.get(file) : file.endsWith("tray-notice.json") ? "{}" : JSON.stringify(savedBounds),
     writeFileSync: (file, data, options) => {
       if (options?.flag === "wx" && files.has(file)) throw Object.assign(new Error(`EEXIST: file already exists, open '${file}'`), { code: "EEXIST" });
       files.set(file, data);
     }, existsSync: (file) => files.has(file),
-    process: { env, execPath: "C:/bundled/electron.exe" },
+    process: { env, platform: "win32", execPath: "C:/bundled/electron.exe" },
     spawn: (...args) => { order.push(`spawn:${args[0]}`); spawns.push(args); return String(args[0]).endsWith("taskkill.exe") ? killer : proc; },
     createServer: () => Object.assign(new EventEmitter(), {
       listen: (_port, _host, cb) => cb(), address: () => ({ port: 51234 }), close: (cb) => cb(),
@@ -195,7 +224,7 @@ export function shellHarness(savedBounds = {}, { lockAcquired = true, smokeReady
     setInterval: (fn, ms) => { const id = {}; intervals.set(id, { fn, ms }); return id; },
     clearInterval: (id) => intervals.delete(id),
   });
-  return { ...api, app, proc, killer, spawns, sent, timers, intervals, files, userDataPaths, external, win, loaded, windowOptions, order, ipcHandlers, permissionHandlers, dialogCalls, parents, messageBoxes, relaunches, env, menus, toPage, notices, quitEvents, noticeAttempts: () => noticeAttempts,
+  return { ...api, trays, hooks, app, proc, killer, spawns, sent, timers, intervals, files, userDataPaths, external, win, loaded, windowOptions, order, ipcHandlers, permissionHandlers, dialogCalls, parents, messageBoxes, relaunches, env, menus, toPage, notices, quitEvents, noticeAttempts: () => noticeAttempts,
     ready: () => ready().catch(startupFailure), quits: () => quits, popup: (url) => popup({ url }),
     setMinimized: (value) => { minimized = value; }, setMaximized: (value) => { maximized = value; }, setMessageChoice: (value) => { messageChoice = value; }, answerMessageBox: (response) => messageResolvers.shift()?.({ response }), setFolderDialogResult: (value) => { folderDialogResult = value; } };
 }

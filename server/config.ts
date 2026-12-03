@@ -2,6 +2,7 @@ import { modelEligibility, type ModelCapabilities } from "./fixed-crew/model-eli
 import { openCodeEfforts, type OpenCodeModelInfo } from "./settings/opencode/models.ts";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { FULL_QUIT_HINT } from "./full-quit-hint.ts";
 import { keepBadCopy, preserveBadFile, readFileWithRetry } from "./safe-file.ts";
 import { discoverClaudeEffort, discoverOpencodeModels, discoverClaudeModels, type Discovered, type ClaudeModelInfo, type DiscoveredClaudeModels } from "./cli-discovery.ts";
 import { CLI_CAPS, KINDS, isSafeSeatId, isAcpCli, cliCaps, type ProcessKind, type Seat } from "./process.ts";
@@ -182,7 +183,7 @@ function seedConfig(): void {
     let bytes: Buffer;
     try { bytes = readFileWithRetry(workspacesPath); }
     catch {
-      blockWorkspaceRecovery("Workspace unavailable. Your saved workspace could not be read. The original has been kept. Restart the app to try again.");
+      blockWorkspaceRecovery(`Workspace unavailable. Your saved workspace could not be read. The original has been kept. ${FULL_QUIT_HINT}`);
       return;
     }
     try { JSON.parse(bytes.toString("utf8")); }

@@ -162,7 +162,7 @@ test("P28 repeated quit and notice dismissal stay idempotent", async () => {
 test("P28 second launch queues exactly one portable relaunch", async () => {
   const h = await ready();
   h.setMinimized(true); h.app.emit("second-instance");
-  assert.deepEqual(h.order.slice(-2), ["restore", "focus"], "normal window focus retained");
+  assert.deepEqual(h.order.slice(-3), ["restore", "show", "focus"], "normal window focus retained");
   assert.equal(h.relaunches.length, 0);
   approve(h); fire(h); await flush();
   h.env.PORTABLE_EXECUTABLE_FILE = "C:/Portable/Command Center.exe";
@@ -194,7 +194,7 @@ test("P28 notice has no app privileges", async () => {
   assert.deepEqual(notice.options.webPreferences, { nodeIntegration: false, contextIsolation: true, sandbox: true });
   assert.equal("preload" in notice.options.webPreferences, false);
   const before = [...h.order];
-  assert.equal(h.ipcHandlers.size, 9, "all privileged channels checked");
+  assert.equal(h.ipcHandlers.size, 10, "all privileged channels checked");
   for (const handler of h.ipcHandlers.values()) assert.equal(await handler({ sender: notice.webContents, senderFrame: { url: "http://127.0.0.1:51234" } }, "obsidian://open?path=x"), undefined);
   assert.deepEqual(h.order, before); assert.deepEqual(h.external, []); assert.deepEqual(h.dialogCalls, []);
   await exit(h);

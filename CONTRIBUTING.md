@@ -59,3 +59,7 @@ Each test process is watched by Sysinternals ProcDump, attached by pid, so a rar
 ## Bugs and ideas
 
 Open an issue with what you did, what you expected and what happened. Screenshots help.
+
+## Update release checks
+
+Update UI tests use the real page harness. Release tests use synthetic assets and an injected GitHub CLI runner and stay offline. `scripts/publish-release.mjs` defaults to local preflight; only `--publish` contacts GitHub. See README for the clean public-checkout build, four release assets, private scan list and local proof receipt. Never publish proof receipts, audit output or update caches. Real installer upgrades and data preservation still require separate native packaged proof and the release review gate.

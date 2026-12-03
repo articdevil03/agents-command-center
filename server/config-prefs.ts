@@ -1,5 +1,6 @@
 import { lstatSync } from "node:fs";
 import { preserveBadFile, readFileWithRetry } from "./safe-file.ts";
+import { FULL_QUIT_HINT } from "./full-quit-hint.ts";
 import { isSafeSeatId } from "./process.ts";
 import { launchSafetyPath, clientPrefsPath, publishConfigFile, liveWritePath, isObject, LEGACY_LEADER } from "./config-files.ts";
 
@@ -81,7 +82,7 @@ function preservePreferences(path: string, unreadable = false): void {
   const preserved = preserveBadFile(path).ok;
   if (unreadable || !preserved) blockedPrefs.add(path); else blockedPrefs.delete(path);
   console.error(blockedPrefs.has(path)
-    ? "Your preferences could not be read or safely preserved. Saving preferences is blocked; the original has been left untouched. Try restarting the app."
+    ? `Your preferences could not be read or safely preserved. Saving preferences is blocked; the original has been left untouched. ${FULL_QUIT_HINT}`
     : "Some saved preferences were damaged. A copy of the original was kept before using defaults.");
 }
 // Only the start-up read may set the permanent block (the values held in memory are then defaults, not the saved ones). A failed re-read at write time refuses just that write.
@@ -124,10 +125,10 @@ export function writeClientPrefs(prefs: ClientPrefs, path?: string, onlyIfMissin
   let isDirectory = false;
   try { isDirectory = lstatSync(destination).isDirectory(); } catch { /* the reader handles missing and unreadable files */ }
   if (isDirectory) throw new Error("config write: could not write your preferences because a folder is in the way.");
-  if (unreadablePrefs.has(destination)) throw new Error("Your preferences cannot be saved until the app restarts and reads your previous choices.");
+  if (unreadablePrefs.has(destination)) throw new Error(`Your preferences cannot be saved until your previous choices can be read again. ${FULL_QUIT_HINT}`);
   // Recheck at the write boundary too: damage or locks may have appeared since startup.
   readClientPrefs(destination, true);
-  if (blockedPrefs.has(destination)) throw new Error("Your preferences cannot be saved because the original file could not be read or safely preserved. Try restarting the app.");
+  if (blockedPrefs.has(destination)) throw new Error(`Your preferences cannot be saved because the original file could not be read or safely preserved. ${FULL_QUIT_HINT}`);
   try { return publishConfigFile(JSON.stringify(prefs, null, 2) + "\n", destination, !onlyIfMissing); }
   catch { throw new Error("Your preferences could not be saved. Your previous choices have been kept."); }
 }

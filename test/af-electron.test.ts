@@ -92,20 +92,20 @@ test("af-electron 6: Try again, then the server exits, quits and relaunches only
 });
 
 test("af-electron 6: Not now keeps the app open, and a later quit makes a fresh attempt", async () => {
-  const { h } = await closedAndQuitting({ pendingMessageBox: true });
+  const { h } = await closedAndQuitting({ pendingMessageBox: true, lifecycle: true });
   h.app.emit("before-quit", PREVENT());
   await failOneStop(h);
   await failOneStop(h);
   h.answerMessageBox(1); // Not now
   await tick();
-  assert.equal(h.quits(), 0);
+  assert.equal(h.quitEvents.filter((event) => event === "allowed").length, 0);
   const sentBefore = h.sent.length;
   h.app.emit("before-quit", PREVENT());
   await tick();
   assert.equal(h.sent.length, sentBefore + 1, "the next quit tried to stop the server again");
   h.proc.exitCode = 0; h.proc.emit("exit", 0);
   await tick(); await tick();
-  assert.equal(h.quits(), 1, "and quit once the stop was confirmed");
+  assert.equal(h.quitEvents.filter((event) => event === "allowed").length, 1, "and quit once the stop was confirmed");
 });
 
 test("af-electron 6: one unconfirmed attempt then a confirmed one quits with no warning", async () => {

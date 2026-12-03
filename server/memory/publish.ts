@@ -1,3 +1,4 @@
+import { noteOwnEntryWrite } from "../own-writes.ts";
 // Project and vault copies of a handover: the checked write used by Save and by the Memory manager, so both refuse the same things.
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, parse, relative, resolve, sep } from "node:path";
@@ -21,7 +22,7 @@ export function checkedPath(candidate: string, createParents = false): void {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       if (current === absolute) return;
       if (!createParents) return;
-      mkdirSync(current); info = lstatSync(current);
+      mkdirSync(current); noteOwnEntryWrite(current); info = lstatSync(current);
     }
     if (info.isSymbolicLink() || info.nlink > 1 && info.isFile()) throw new Error("Save refuses links or junctions in its destination path");
     if (current === absolute ? !info.isFile() : !info.isDirectory()) throw new Error("Save destination is not a regular file path");
@@ -36,12 +37,15 @@ export async function publishFile(destination: string, content: string, current:
   let descriptor: number | undefined;
   try {
     descriptor = openSync(temporary, "wx", 0o600);
+    noteOwnEntryWrite(temporary);
     io.writeFileSync(descriptor, content, "utf8");
+    noteOwnEntryWrite(temporary);
     fsyncSync(descriptor); closeSync(descriptor); descriptor = undefined;
     await replaceFileAsync(temporary, destination, () => { current(); checkedPath(destination); });
+    noteOwnEntryWrite(temporary); noteOwnEntryWrite(destination);
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
-    try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    try { unlinkSync(temporary); noteOwnEntryWrite(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
 }
 

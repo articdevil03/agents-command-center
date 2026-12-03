@@ -279,3 +279,17 @@ FunctionEnd
   Pop $R1
   Pop $R0
 !macroend
+
+; Written only after NSIS has installed this application, never by the runtime.
+!macro customInstall
+  Push $0
+  ClearErrors
+  FileOpen $0 "$INSTDIR\.cc-nsis-install.ini" w
+  ${IfNot} ${Errors}
+    FileWriteUTF16LE /BOM $0 "[CommandCenter]$\r$\nAppId=com.agents.command-center$\r$\nInstallDir=$INSTDIR$\r$\n"
+    FileClose $0
+  ${EndIf}
+  Pop $0
+!macroend
+; The maintained uninstaller removes this file with the rest of $INSTDIR.
+; Keep installer-lifecycle.nsh's customUnInstall hook for managed-tool cleanup.

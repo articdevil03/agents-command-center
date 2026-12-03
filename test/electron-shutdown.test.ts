@@ -7,7 +7,7 @@ const READY_TIMEOUT_MS = Number(source.match(/const READY_TIMEOUT_MS = ([\d_]+);
 
 test("guard-close: closing the app page asks the page first, stays open on hold and Keep open, and closes only on its close answer", async () => {
   const { h, answer, asks, askTimers, closed } = await readyShell();
-  h.win.close(); // Alt+F4, the taskbar and our Close all end in the window's close()
+  h.app.emit("before-quit", { preventDefault() {} }); // Explicit Quit asks the page
   assert.equal(asks(), 1, "the page was asked");
   assert.equal(closed(), false, "the window is held: no bounds saved, the server still running");
   assert.equal(askTimers().length, 1, "the 2 s no-answer timer is running");
@@ -16,23 +16,23 @@ test("guard-close: closing the app page asks the page first, stays open on hold 
   h.setMinimized(true);
   answer("hold");
   assert.equal(askTimers().length, 0, "the warning is showing: the no-answer timer is stopped");
-  assert.deepEqual(h.order.slice(-2), ["restore", "focus"], "a minimized window comes back so the warning is seen");
+  assert.deepEqual(h.order.slice(-3), ["restore", "show", "focus"], "a minimized window comes back so the warning is seen");
   answer("keep");
   answer("close");
   assert.equal(closed(), false, "Keep open stays open, and a later stray close answer with no close waiting does nothing");
-  h.win.close();
+  h.app.emit("before-quit", { preventDefault() {} });
   assert.equal(asks(), 2, "the next close asks again");
   answer("hold");
   answer("close"); // Close anyway
   assert.equal(closed(), true, "Close anyway closes through the normal path: bounds saved, the server told to shut down");
-  assert.deepEqual(h.order.filter((entry) => entry.startsWith("close")), ["close", "close-held", "close", "close-held", "close"], "close(), never destroy()");
+  assert.deepEqual(h.order.filter((entry) => entry.startsWith("close")), ["close"], "close(), never destroy()");
   assert.deepEqual(JSON.parse(h.files.get("test-data/window-bounds.json")), { width: 1500, height: 950, x: 30, y: 20 });
 });
 
 test("guard-close: a page that never answers cannot trap the user: 2 s later the window closes through the normal path", async () => {
   const { h, asks, askTimers, closed } = await readyShell();
-  h.win.close();
-  h.win.close(); // a second close while waiting asks again and restarts the one timer, never a second dialog or a second timer
+  h.app.emit("before-quit", { preventDefault() {} });
+  h.app.emit("before-quit", { preventDefault() {} }); // a second close while waiting asks again and restarts the one timer, never a second dialog or a second timer
   assert.equal(asks(), 2);
   assert.equal(askTimers().length, 1, "one no-answer timer");
   assert.equal(closed(), false);
@@ -60,7 +60,7 @@ test("guard-close: the loading page, the error page and a Windows sign-out or sh
   const loadingReady = loading.ready();
   await Promise.resolve();
   assert.match(loading.loaded.at(-1), /^data:text\/html,/);
-  loading.win.close();
+  loading.app.emit("before-quit", { preventDefault() {} });
   assert.equal(loading.toPage.length, 0, "the loading page is never asked");
   assert.ok(loading.sent.includes("shutdown"), "the loading page closes at once");
   loading.proc.stdout.emit("data", Buffer.from("Command Center running at http://127.0.0.1:51234\n"));
@@ -69,9 +69,10 @@ test("guard-close: the loading page, the error page and a Windows sign-out or sh
   const failed = await readyShell();
   failed.h.proc.emit("exit", 7);
   assert.match(decodeURIComponent(failed.h.loaded.at(-1)), /Server stopped \(code 7\)/);
-  failed.h.win.close();
+  failed.h.app.emit("before-quit", { preventDefault() {} });
   assert.equal(failed.asks(), 0, "the error page is never asked");
-  assert.equal(failed.closed(), true, "the error page closes at once");
+  failed.h.win.close(); // What app.quit() does to the window once Quit is approved
+  assert.equal(failed.closed(), true, "the error page Quit closes at once: bounds saved, the server told to shut down");
 
   const signOut = await readyShell();
   signOut.h.win.emit("session-end", { preventDefault() { assert.fail("a sign-out is never held"); } });
@@ -147,7 +148,7 @@ test("a second launch while the first is shutting down starts the app again once
   await Promise.resolve();
   h.proc.stdout.emit("data", Buffer.from("Command Center running at http://127.0.0.1:51234\n"));
   await within(ready, "ready");
-  h.win.close(); // nothing is working: the page answers close
+  h.app.emit("before-quit", { preventDefault() {} }); // nothing is working: the page answers close
   h.ipcHandlers.get("cc:close-answer")({ sender: h.win.webContents }, "close");
   assert.deepEqual(h.sent, ["shutdown"], "the first instance is shutting down and has no window");
   h.app.emit("second-instance"); // the launcher was double-clicked inside the shutdown
@@ -231,7 +232,7 @@ test("a crashed page reloads, keeps crashing into the error page, and a page tha
   assert.equal(reloads(), 2);
   gone("oom");
   assert.equal(reloads(), 2, "a third crash inside a minute stops reloading");
-  assert.match(decodeURIComponent(h.loaded.at(-1)), /page stopped \(oom\)[^]*Close and reopen/);
+  assert.match(decodeURIComponent(h.loaded.at(-1)), /page stopped \(oom\)[^]*Quit from the tray menu/);
   const loading = shellHarness();
   loading.ready();
   loading.win.webContents.emit("render-process-gone", {}, { reason: "killed" });

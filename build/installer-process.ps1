@@ -98,6 +98,35 @@ public static class CCInstallPath {
    return rows.ToArray();
   } finally { CloseHandle(h); }
  }
+ delegate bool EnumWindow(IntPtr window, IntPtr data);
+ [DllImport("user32.dll",SetLastError=true)] static extern bool EnumWindows(EnumWindow callback,IntPtr data);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
+ [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+ [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr window,uint message,IntPtr w,IntPtr l);
+ public static string ProcessImage(int pid) {
+  var h=OpenProcess(0x1000,false,(uint)pid);
+  if(h==IntPtr.Zero) throw new Exception("Unknown process identity");
+  try { var path=new StringBuilder(32768); int length=path.Capacity;
+   if(!QueryFullProcessImageName(h,0,path,ref length)) throw new Exception("Unknown process identity");
+   return Resolve(path.ToString());
+  } finally { CloseHandle(h); }
+ }
+ public static int WindowOwner(IntPtr window) { uint pid; GetWindowThreadProcessId(window,out pid); return (int)pid; }
+ public static IntPtr[] Windows(int pid) {
+  var windows=new System.Collections.Generic.List<IntPtr>();
+  if(!EnumWindows((window,data)=>{if(WindowOwner(window)==pid) windows.Add(window); return true;},IntPtr.Zero)) throw new Exception("Cannot enumerate windows");
+  return windows.ToArray();
+ }
+ public static bool RequestQuit(IntPtr window,int pid) {
+  if(!IsWindow(window)) return false; // Legacy close may already have destroyed it.
+  if(WindowOwner(window)!=pid) {
+   if(!IsWindow(window)) return false;
+   throw new Exception("Window identity changed");
+  }
+  if(PostMessage(window,0x8434,IntPtr.Zero,IntPtr.Zero)) return true;
+  if(!IsWindow(window)) return false;
+  throw new Exception("Application refused quit request");
+ }
  public static string Resolve(string p) {
   var h=CreateFile(p,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero);
   if(h==new IntPtr(-1)) throw new Exception("Unknown path");
@@ -123,6 +152,7 @@ public static class CCInstallPath {
     $graph = @{}
     $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
     $requested = @{}
+    $nativeRequested = @{}
     # Exit contract: an inside server that exits with code 1 did not confirm its drain.
     # Run once per pass and again as the LAST step before success, so an exit between
     # the first pass and the final liveness check is still examined.
@@ -228,9 +258,23 @@ public static class CCInstallPath {
         foreach ($id in @($tracked.Keys)) {
             $proc = $tracked[$id]
             if (Test-ProcessExited $proc) { continue }
+            Invoke-ProcessCall $proc { $proc.Refresh() } { }
             if ($closeable.ContainsKey($id) -and -not $requested.ContainsKey($id) -and (Invoke-ProcessCall $proc { $proc.MainWindowHandle } { [IntPtr]::Zero }) -ne [IntPtr]::Zero) {
                 Request-Close $proc
                 $requested[$id] = $true
+            }
+            if (-not $closeable.ContainsKey($id) -or (Test-ProcessExited $proc)) { continue }
+            foreach ($window in [CCInstallPath]::Windows($id)) {
+                $key = "$id/$window"
+                if ($nativeRequested.ContainsKey($key)) { continue }
+                # Recheck retained identity and canonical ownership immediately before delivery.
+                if (Test-ProcessExited $proc) { break }
+                try {
+                    if ($proc.StartTime.ToUniversalTime().Ticks -ne $creationTimes[$id] -or -not [CCInstallPath]::ProcessImage($id).StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Process identity changed' }
+                    if (Test-ProcessExited $proc) { break }
+                    $delivered = [CCInstallPath]::RequestQuit($window, $id)
+                } catch { if (Test-ProcessExited $proc) { break }; throw }
+                if ($delivered) { $nativeRequested[$key] = $true; $requested[$id] = $true }
             }
         }
         $alive = @($tracked.Keys | Where-Object { $closeable.ContainsKey($_) -and -not (Test-ProcessExited $tracked[$_]) })

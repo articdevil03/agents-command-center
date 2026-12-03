@@ -164,7 +164,7 @@ export function stateMessage(): Record<string, unknown> {
 }
 // Work that belongs to no tab and would be cut off by closing the app: a running Settings action (an install), an upload in flight,
 // and a process from an earlier session that was never confirmed closed.
-function globalWork(): string[] {
+export function globalWork(): string[] {
   const work: string[] = [];
   if (settingsService.models.busy) work.push("models are being refreshed");
   if (settingsService.login.busy) work.push("a sign-in may still be running");

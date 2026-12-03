@@ -15,6 +15,7 @@ import { tempRoot } from "./temp-root.ts";
 import { isWithinDir } from "../server/security.ts";
 import { ChatStore, isTabSlug } from "../server/chat-store.ts";
 import { RequestsStore } from "../server/requests.ts";
+import { FULL_QUIT_HINT } from "../server/full-quit-hint.ts";
 import { readLaunchSafety, writeClientPrefs, DEFAULT_CLIENT_PREFS } from "../server/config.ts";
 import { removeWithRetry } from "../scripts/mutation-proof.mjs";
 import { sleep, plain, type Server, boot, connect, makeData } from "./pack2-server-helpers.ts";
@@ -170,11 +171,16 @@ test("RequestsStore keeps an unreadable or malformed requests.json beside itself
   const sources = ["server/safe-file.ts", "server/requests.ts"].map((file) => stripTypeScriptTypes(readFileSync(file, "utf8")).replace(/^import (?:.|\r?\n)*?from [^\n]*;\r?$/gm, "").replaceAll("export ", "")).join("\n");
   const order: string[] = [];
   const observed = { ...fs, writeFileSync: (...args: any[]) => { order.push("write"); return (fs.writeFileSync as any)(...args); }, fsyncSync: (fd: number) => { order.push("fsync"); return fsyncSync(fd); }, renameSync: (from: string, to: string) => { order.push("rename"); return renameSync(from, to); } };
-  const module = runInNewContext(`${sources}; RequestsStore`, { ...observed, ...{ dirname, join, resolve }, randomUUID, isTabSlug, Buffer, console });
+  const module = runInNewContext(`${sources}; RequestsStore`, { ...observed, ...{ dirname, join, resolve }, randomUUID, isTabSlug, FULL_QUIT_HINT, Buffer, console });
   const observedStore = new module(tempRoot());
   order.length = 0;
   observedStore.send({ fromTabId: "alpha-tab", toTabId: "beta-tab", title: "t", body: "b" }, () => true);
   assert.deepEqual(order, ["write", "fsync", "rename"]);
+  const blockedRoot = tempRoot();
+  mkdirSync(join(blockedRoot, "requests.json"));
+  const blockedStore = new module(blockedRoot);
+  assert.throws(() => blockedStore.send({ fromTabId: "alpha-tab", toTabId: "beta-tab", title: "t", body: "b" }, () => true),
+    (error: Error) => error.message.includes(FULL_QUIT_HINT) && /choose Quit from the tray/.test(error.message));
 });
 
 test("readLaunchSafety: an older file gets empty newer lists; a damaged list, a missing blocked list and unreadable JSON are still refused, naming the file", () => {

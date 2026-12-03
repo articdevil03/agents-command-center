@@ -1,3 +1,4 @@
+import { createOwnWrites, observeOwnWrites } from "./own-writes.ts";
 import { replaceFile } from "./safe-file.ts";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
@@ -219,6 +220,9 @@ export function createFolderActivity(options: { env: NodeJS.ProcessEnv; dataRoot
   const clock = options.now ?? Date.now;
   const home = options.home !== undefined ? options.home : activityHome(options.env);
   const enabled = home !== null;
+  const ownWrites = createOwnWrites(clock);
+  const noteOwnWrite = (path: string): void => { if (enabled) ownWrites.note(path); };
+  let stopOwnWrites: (() => void) | undefined;
   const file = join(options.dataRoot, "config", "own-sessions.json");
   const own: OwnSessions = { ids: new Map(), windows: new Map() };
   let nextToken = 1;
@@ -291,7 +295,9 @@ export function createFolderActivity(options: { env: NodeJS.ProcessEnv; dataRoot
       if (name && IGNORED.test(String(name))) return;
       if (name && writtenByApp(join(folder, String(name)), options.dataRoot)) return;
       const at = clock();
-      if (!coversChange(folder, at)) lastChange.set(key, at);
+      if (coversChange(folder, at)) return;
+      if (name && ownWrites.matches(join(folder, String(name)))) return;
+      lastChange.set(key, at);
     };
     try {
       const watcher = watch(folder, { recursive: true, persistent: false }, onChange); watcher.unref();
@@ -305,11 +311,15 @@ export function createFolderActivity(options: { env: NodeJS.ProcessEnv; dataRoot
   }
   function watchFolders(folders: string[]): void {
     if (!enabled) return;
+    stopOwnWrites ??= observeOwnWrites(noteOwnWrite);
     const wanted = new Set(folders.map(normFolder));
     for (const key of [...watchers.keys()]) if (!wanted.has(key)) closeWatcher(key);
     for (const folder of folders) watchFolder(folder);
   }
-  function closeWatchers(): void { for (const key of [...watchers.keys()]) closeWatcher(key); }
+  function closeWatchers(): void {
+    for (const key of [...watchers.keys()]) closeWatcher(key);
+    stopOwnWrites?.(); stopOwnWrites = undefined; ownWrites.clear();
+  }
 
   function outside(folder: string): Outside[] {
     if (!enabled) return [];
@@ -342,5 +352,5 @@ export function createFolderActivity(options: { env: NodeJS.ProcessEnv; dataRoot
     return fresh;
   }
 
-  return { enabled, watchedCount: () => watchers.size, noteSession, beginOwn, endOwn, endAllOwn, watchFolders, closeWatchers, outside, pending, remember, snoozeShown, toAnnounce, own };
+  return { enabled, noteOwnWrite, watchedCount: () => watchers.size, noteSession, beginOwn, endOwn, endAllOwn, watchFolders, closeWatchers, outside, pending, remember, snoozeShown, toAnnounce, own };
 }

@@ -2,12 +2,15 @@ import { app, BrowserWindow, Menu, shell, screen, ipcMain, dialog, session } fro
 import { existsSync, readFileSync, writeFileSync, mkdirSync, promises as fsPromises } from "node:fs";
 import { join, dirname } from "node:path";
 import { root, smokeReadyFile, smokeStopFile } from "./config.js";
-import { serverProcess, appKey, serverStopping, startServer, stopServer } from "./server-process.js";
+import { serverProcess, appKey, startServer, stopServer, stopServerForUpdate } from "./server-process.js";
 import { MIN_WIDTH, MIN_HEIGHT, readWindowBounds, writeWindowBounds } from "./window-state.js";
 import { classifyNavigation, isAllowedObsidianUrl, wireNavigationPolicy } from "./navigation.js";
-import { showClosingNoticeUntil } from "./closing-notice.js";
-import { shellPage, errorPage, showingFailure } from "./shell-page.js";
+import { createTray } from "./tray.js";
+import { createQuitLifecycle } from "./quit-lifecycle.js";
+import { shellPage, errorPage } from "./shell-page.js";
 import { registerMemoryExport } from "./memory-export.js";
+import { showClosingNoticeUntil } from "./closing-notice.js";
+import { createUpdates } from "./updates/controller.js";
 
 const SMOKE_STOP_TIMEOUT_MS = 30_000;
 const BG_COLOR = "#0a0a0c";
@@ -23,6 +26,7 @@ if (smokeReadyFile) {
 // ---- window ---------------------------------------------------------------
 
 const boundsPath = join(app.getPath("userData"), "window-bounds.json");
+let trayController = null;
 let mainWindow = null; // the only window whose page may call the IPC handlers below
 
 // loadURL rejects when a newer load supersedes it (ERR_ABORTED), which is expected; any other failed load is logged, never an unhandled rejection.
@@ -68,20 +72,26 @@ function createWindow() {
     writeWindowBounds(writeFileSync, boundsPath, { ...(maximized ? win.getNormalBounds() : win.getBounds()), maximized });
   };
   win.on("close", (event) => {
-    if (closeNeedsAsking(win)) { event.preventDefault(); askBeforeClose(win); return; }
     saveBounds();
+    if (lifecycle.bypassHide()) return;
+    event.preventDefault();
+    if (trayController?.available()) {
+      win.hide();
+      trayController.explain();
+    } else trayController?.retry();
   });
-  // A Windows sign-out or shutdown is never held up by the warning.
-  win.on("session-end", () => { sessionEnding = true; });
+  lifecycle.bindWindow(win);
+
 
   // The window has no native buttons, so a crashed page would leave it blank with nothing to click: reload it, and if it keeps
   // crashing show the error page (which has the window buttons). A page that stops answering offers Wait or Reload.
   let crashTimes = [], hangAsked = false, reloadingAfterCrash = false;
   win.webContents.on("render-process-gone", (_event, details) => {
     if (win.isDestroyed() || details?.reason === "clean-exit") return;
+    updates?.stop();
     const now = Date.now();
     crashTimes = [...crashTimes.filter((at) => now - at < 60_000), now];
-    if (appOrigin === null || crashTimes.length > 2) loadPage(win, errorPage(`The window's page stopped (${details?.reason ?? "unknown reason"}). Close and reopen Command Center.`, true));
+    if (appOrigin === null || crashTimes.length > 2) loadPage(win, errorPage(`The window's page stopped (${details?.reason ?? "unknown reason"}). Choose Quit from the tray menu, then open Command Center again.`, true));
     else { reloadingAfterCrash = true; win.webContents.reload(); }
   });
   // A reload gives no promise to catch: a failed main-frame load after a crash shows the error page, once. ERR_ABORTED (-3) is a newer page
@@ -90,7 +100,7 @@ function createWindow() {
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, _url, isMainFrame) => {
     if (!reloadingAfterCrash || isMainFrame === false || errorCode === -3 || win.isDestroyed()) return;
     reloadingAfterCrash = false;
-    loadPage(win, errorPage(`The window's page could not be reloaded after it stopped (${errorDescription ?? errorCode}). Close and reopen Command Center.`, true));
+    loadPage(win, errorPage(`The window's page could not be reloaded after it stopped (${errorDescription ?? errorCode}). Choose Quit from the tray menu, then open Command Center again.`, true));
   });
   win.webContents.on("unresponsive", () => {
     if (hangAsked || win.isDestroyed()) return;
@@ -104,37 +114,9 @@ function createWindow() {
   return win;
 }
 
-// ---- closing while a tab is working -----------------------------------------
-// Every way of closing (the page's Close, Alt+F4, the taskbar, File > Quit) asks the app page first. It answers "close" (nothing is
-// working, or Close anyway), "hold" (its warning is showing) or "keep" (Keep open). A page that does not answer within CLOSE_ASK_MS
-// (frozen, crashed, still loading) never traps the user: the window closes as it always did. The loading and error pages close at once.
-export const CLOSE_ASK_MS = 2_000;
-let appOrigin = null; // this run's server page, once the window was sent there
-let closeApproved = false;
-let sessionEnding = false;
-let closeAsk = null; // { timer } from the ask until the page answers "close" or "keep"
-
-function closeNeedsAsking(win) {
-  return !closeApproved && !sessionEnding && appOrigin !== null && !win.isDestroyed() && classifyNavigation(win.webContents.getURL(), appOrigin) === "in-window";
-}
-function askBeforeClose(win) {
-  if (closeAsk) clearTimeout(closeAsk.timer);
-  closeAsk = { timer: setTimeout(() => closeNow(win), CLOSE_ASK_MS) };
-  win.webContents.send("cc:close-requested");
-}
-// close(), never destroy(): the window's "close" handler saves its bounds, then "closed" and window-all-closed stop the server.
-function closeNow(win) {
-  if (closeAsk) clearTimeout(closeAsk.timer);
-  closeAsk = null;
-  closeApproved = true;
-  if (!win.isDestroyed()) win.close();
-}
-
-// One stop attempt: a rejection or a throw is an unconfirmed stop, never a reason to quit.
-function confirmedStop(stop) {
-  try { return Promise.resolve(stop()).then((confirmed) => confirmed === true, () => false); } catch { return Promise.resolve(false); }
-}
-const stopConfirmed = () => confirmedStop(stopServer);
+let appOrigin = null;
+let lifecycle;
+let updates;
 
 function buildMenu() {
   Menu.setApplicationMenu(
@@ -198,22 +180,11 @@ function registerFolderPicker() {
     if (!win) return;
     if (win.isMaximized()) win.unmaximize(); else win.maximize();
   });
-  // close(), never destroy(): the window's "close" handler saves its bounds, then "closed" and window-all-closed stop the server.
+  // Ordinary close preserves the page and server; only explicit Quit can destroy the window.
   handle("cc:window-close", (event) => { senderWindow(event)?.close(); });
   handle("cc:window-is-maximized", (event) => senderWindow(event)?.isMaximized() === true);
   // The page's answer to a close it was asked about; nothing happens without a close waiting on it.
-  handle("cc:close-answer", (event, answer) => {
-    const win = senderWindow(event);
-    if (!win || !closeAsk) return;
-    if (answer === "close") closeNow(win);
-    else if (answer === "keep") { clearTimeout(closeAsk.timer); closeAsk = null; }
-    else if (answer === "hold") {
-      clearTimeout(closeAsk.timer);
-      // The warning must be seen: a close from the taskbar can come while the window is minimized.
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
-  });
+  handle("cc:close-answer", (event, answer) => lifecycle.answerClose(senderWindow(event), answer));
 }
 
 function waitForSmokeStop() {
@@ -244,17 +215,14 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  lifecycle = createQuitLifecycle(() => mainWindow, () => appOrigin, () => updates);
+  updates = createUpdates({ app, session, getWindow: () => mainWindow, getOrigin: () => appOrigin, smoke: Boolean(smokeReadyFile),
+    drain: () => { const draining = stopServerForUpdate(); showClosingNoticeUntil(draining); return draining; },
+    handoff: () => lifecycle.updateHandoff(), rollback: () => lifecycle.rollbackUpdateHandoff(),
+    recovery: () => { if (mainWindow && !mainWindow.isDestroyed()) loadPage(mainWindow, errorPage("The update could not finish. Choose Quit from the tray menu, then open Command Center again.", true)); }, notice: (version) => trayController?.updateReady(version) });
+  updates.register(ipcMain);
   // A launch that arrives while this instance is still shutting down loses the lock and quits, so this instance starts the app again once it is gone.
-  let relaunchAfterQuit = false;
-  app.on("second-instance", () => {
-    // A stop that could not be confirmed keeps the app open: a second launch only brings the warning back and relaunches once the stop is confirmed.
-    if (quitHeld) { relaunchAfterQuit = true; showStopWarning(); return; }
-    if (serverStopping && (quitPending || !showingFailure)) { relaunchAfterQuit = true; return; }
-    const win = BrowserWindow.getAllWindows()[0];
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  });
+  app.on("second-instance", () => lifecycle.secondInstance());
 
   app.whenReady().then(async () => {
     registerFolderPicker();
@@ -262,11 +230,13 @@ if (!gotLock) {
     if (!smokeReadyFile) buildMenu();
     const win = smokeReadyFile ? null : createWindow();
     if (win) {
+      trayController = createTray(() => mainWindow, () => lifecycle.requestQuit());
       loadPage(win, shellPage(""));
-      win.on("closed", () => { void stopConfirmed(); });
+      win.on("closed", () => { void lifecycle.stopConfirmed(); });
     }
 
     const result = await startServer((reason) => {
+      updates.stop();
       if (smokeReadyFile) app.quit();
       else if (!win.isDestroyed()) loadPage(win, errorPage(reason, true));
     });
@@ -280,62 +250,23 @@ if (!gotLock) {
       } else {
         wireNavigationPolicy(win, result.origin);
         appOrigin = result.origin;
+        void updates.start();
         // A newer page (the server-failure page) supersedes this load with ERR_ABORTED, so one failure shows one error page.
-        loadPage(win, result.origin, (error) => { if (!win.isDestroyed()) loadPage(win, errorPage(`The app page could not be loaded: ${error?.message ?? error}`)); });
+        loadPage(win, result.origin, (error) => { updates.stop(); if (!win.isDestroyed()) loadPage(win, errorPage(`The app page could not be loaded: ${error?.message ?? error}`)); });
       }
     } else {
       if (win) loadPage(win, errorPage(result.reason));
       else app.quit();
     }
   }).catch(async (error) => {
+    updates.stop();
     console.error("Application startup failed:", error);
     await stopServer();
     app.quit();
   });
 
   app.on("window-all-closed", () => {
-    void stopConfirmed();
+    void lifecycle.stopConfirmed();
     app.quit();
-  });
-  let quitReady = false;
-  let quitPending = false;
-  let quitHeld = false; // two stop attempts were not confirmed: the app stays open, with its warning, until the owner retries
-  let warningOpen = false;
-  // The warning names the owned server so the owner can end it by hand. It has no parent: by now the app's window is gone.
-  function showStopWarning() {
-    if (warningOpen) return;
-    warningOpen = true;
-    const pid = serverProcess?.pid;
-    Promise.resolve().then(() => dialog.showMessageBox({
-      type: "warning", title: "Command Center", message: "Command Center could not confirm its server has stopped",
-      detail: `The background server (process ${pid ?? "unknown"}) may still be running, so Command Center stays open instead of leaving it behind. Try again, or end that process in Task Manager.`,
-      buttons: ["Try again", "Not now"], defaultId: 0, cancelId: 1, noLink: true,
-    })).then((choice) => choice?.response === 0, () => false).then((retry) => {
-      warningOpen = false;
-      if (retry) runQuitStop(); else quitPending = false; // "Not now": a later quit makes a fresh attempt
-    });
-  }
-  function runQuitStop() {
-    quitPending = true;
-    quitHeld = false;
-    const stopped = confirmedStop(() => stopServer().then((confirmed) => confirmed || stopServer()));
-    if (!sessionEnding) showClosingNoticeUntil(stopped);
-    stopped.then((confirmed) => {
-      // A Windows sign-out or shutdown is never held up by the warning; it never relaunches over an unconfirmed server either.
-      if (!confirmed && !sessionEnding) { quitHeld = true; showStopWarning(); return; }
-      quitReady = true;
-      // A portable build runs from a temp folder that goes away with it: PORTABLE_EXECUTABLE_FILE (set by electron-builder) is the exe to start again.
-      if (confirmed && relaunchAfterQuit) app.relaunch(process.env.PORTABLE_EXECUTABLE_FILE ? { execPath: process.env.PORTABLE_EXECUTABLE_FILE } : undefined);
-      app.quit();
-    });
-  }
-  app.on("before-quit", (event) => {
-    if (quitReady) return;
-    event.preventDefault();
-    if (quitPending) return;
-    // File > Quit asks the page like a close does; its "close" closes the window, and window-all-closed comes back here to quit.
-    const win = BrowserWindow.getAllWindows()[0];
-    if (win && closeNeedsAsking(win)) { askBeforeClose(win); return; }
-    runQuitStop();
   });
 }

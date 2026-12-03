@@ -1,4 +1,5 @@
 import { acpClisPath, publishConfigFile, liveWritePath, isObject } from "./config-files.ts";
+import { FULL_QUIT_HINT } from "./full-quit-hint.ts";
 import type { AcpKind } from "./config.ts";
 import { preserveBadFile, readFileWithRetry } from "./safe-file.ts";
 
@@ -34,7 +35,7 @@ export function readAcpClis(path: string = acpClisPath): AcpCli[] {
   catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     unreadableTools.add(path);
-    throw new Error("Your saved tools could not be read. Restart the app to try again.");
+    throw new Error(`Your saved tools could not be read. ${FULL_QUIT_HINT}`);
   }
   try { raw = JSON.parse(bytes.toString("utf8")); }
   catch { throw new Error(`Your saved tools list is unreadable: ${path}`); }
@@ -51,13 +52,13 @@ export function writeAcpClis(clis: AcpCli[], path?: string): void {
   if (new Set(checked.map((cli) => cli.id)).size !== checked.length) throw new Error("that name is already used by another ACP CLI");
   if (checked.length > ACP_MAX_CLIS) throw new Error(`at most ${ACP_MAX_CLIS} ACP CLIs`);
   const destination = liveWritePath(path, acpClisPath);
-  if (unreadableTools.has(destination)) throw new Error("Your saved tools cannot be changed until the app restarts and reads the previous list.");
+  if (unreadableTools.has(destination)) throw new Error(`Your saved tools cannot be changed until the previous list can be read again. ${FULL_QUIT_HINT}`);
   let bytes: Buffer | undefined;
   try { bytes = readFileWithRetry(destination); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       preserveBadFile(destination);
-      throw new Error("Your saved tools cannot be changed because the original list could not be read. Try restarting the app.");
+      throw new Error(`Your saved tools cannot be changed because the original list could not be read. ${FULL_QUIT_HINT}`);
     }
   }
   if (bytes) {

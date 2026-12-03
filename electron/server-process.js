@@ -55,6 +55,7 @@ export let serverProcess = null;
 export let appKey = null;
 export let serverStopping = false;
 let serverStopPromise = null;
+let serverWasForced = false;
 
 // ponytail: a probe-then-release free-port check has a tiny theoretical race
 // (another process grabs the port between our close() and the child's
@@ -110,7 +111,7 @@ export async function startServer(onFailure = () => {}) {
     if (!serverStopping && serverReady) onFailure(error.message);
   });
   serverProcess.on("exit", (code) => {
-    if (!serverStopping && serverReady) onFailure(`Server stopped (code ${code}). Close and reopen Command Center.`);
+    if (!serverStopping && serverReady) onFailure(`Server stopped (code ${code}). Choose Quit from the tray menu, then open Command Center again.`);
   });
 
   return new Promise((resolveReady) => {
@@ -149,7 +150,7 @@ export async function startServer(onFailure = () => {}) {
         ownedServer.off("exit", onExit);
         ownedServer.off("error", onError);
         const confirmed = await stopServer();
-        finish({ ok: false, reason: `server did not report ready within ${READY_TIMEOUT_MS}ms. ${confirmed ? "The server stopped." : "Server cleanup could not be confirmed. Close Command Center and try again."}\n\n${buffered}\n${stderr}` });
+        finish({ ok: false, reason: `server did not report ready within ${READY_TIMEOUT_MS}ms. ${confirmed ? "The server stopped." : "Server cleanup could not be confirmed. Choose Quit from the tray menu, then try again."}\n\n${buffered}\n${stderr}` });
       },
       READY_TIMEOUT_MS
     );
@@ -178,6 +179,7 @@ export function stopServer() {
     const gone = () => finish(true);
     proc.once("exit", gone);
     backstop = setTimeout(() => {
+      serverWasForced = true;
       const killed = () => {
         if (settled || confirmation) return;
         if (proc.exitCode != null || proc.signalCode != null) { finish(true); return; }
@@ -196,4 +198,31 @@ export function stopServer() {
     return confirmed;
   });
   return serverStopPromise;
+}
+
+// This path never signals or force-kills. A clean owned-child exit alone is
+// insufficient: it must follow that child's acceptance of our fresh request.
+export function stopServerForUpdate() {
+  const proc = serverProcess;
+  if (!proc || serverStopping || !proc.connected || proc.exitCode != null || proc.signalCode != null) return Promise.resolve("unknown");
+  const id = randomBytes(16).toString("hex");
+  return new Promise((resolveStopped) => {
+    let accepted = false, settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      proc.off("message", message); proc.off("exit", exited); proc.off("error", failed);
+      resolveStopped(result);
+    };
+    const message = (reply) => {
+      if (reply?.type !== "cc-update-drain-result" || reply.id !== id) return;
+      if (reply.accepted !== true) { finish("busy"); return; }
+      accepted = true; serverStopping = true;
+    };
+    const exited = (code, signal) => finish(accepted && code === 0 && !signal && !serverWasForced ? "clean" : "unknown");
+    const failed = () => finish("unknown");
+    const timer = setTimeout(() => finish("unknown"), KILL_GRACE_MS);
+    proc.on("message", message); proc.once("exit", exited); proc.once("error", failed);
+    try { proc.send({ type: "cc-update-drain", id }, (error) => { if (error) failed(); }); } catch { failed(); }
+  });
 }

@@ -27,28 +27,38 @@ test("installer config leaves the portable command, identity and target unchange
   assert.equal(pkg.build.productName, "Command Center");
   assert.equal(pkg.build.asar, false);
   assert.ok(pkg.build.files.includes("!config/first-run.json"), "first-run marker never packaged");
-  for (const [key, value] of Object.entries({ oneClick: true, perMachine: false, allowElevation: false, createDesktopShortcut: true, createStartMenuShortcut: true, runAfterFinish: true, differentialPackage: false, include: "build/installer.nsh", shortcutName: "Command Center", artifactName: "Command Center Setup ${version}.exe" })) assert.equal(pkg.build.nsis[key], value, key);
-  assert.equal(pkg.build.publish, undefined);
-  assert.equal(pkg.dependencies["electron-updater"], undefined);
+  for (const [key, value] of Object.entries({ oneClick: true, perMachine: false, allowElevation: false, createDesktopShortcut: true, createStartMenuShortcut: true, runAfterFinish: true, differentialPackage: true, include: "build/installer.nsh", shortcutName: "Command Center", artifactName: "Command Center Setup ${version}.exe" })) assert.equal(pkg.build.nsis[key], value, key);
+  assert.deepEqual(pkg.build.publish, { provider: "github", owner: "articdevil03", repo: "agents-command-center", protocol: "https", private: false, channel: "latest" });
+  assert.equal(pkg.dependencies["electron-updater"], "6.8.10");
 });
 
-function simulatedBuild({ buildExit = 0, proofExit = 0, scanHit = false, missingPatterns = false, fault = "" } = {}) {
+function simulatedBuild({ buildExit = 0, proofExit = 0, scanHit = false, missingPatterns = false, fault = "", metadataFault = "" } = {}) {
   const temp = scratchDir("cc-installer-test-");
   const artifact = `Command Center Setup ${pkg.version}.exe`;
   mkdirSync(join(temp, "installers"));
   writeFileSync(join(temp, "installers", artifact), "previous");
   writeFileSync(join(temp, "installers", artifact + ".sha256"), "previous hash");
+  writeFileSync(join(temp, "installers", "latest.yml"), "previous metadata");
   writeFileSync(join(temp, "Command Center.exe"), "portable sentinel");
   const builder = join(temp, "builder.mjs"), proof = join(temp, "proof.mjs");
   const patterns = join(temp, "patterns");
   if (!missingPatterns) writeFileSync(patterns, "quartzplatypus\n");
-  writeFileSync(builder, `import { mkdirSync, writeFileSync } from 'node:fs'; import { join } from 'node:path';
+  writeFileSync(builder, `import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs'; import { join } from 'node:path';
 const out=process.env.CC_INSTALLER_STAGE;
 mkdirSync(join(out,'win-unpacked/resources/app'),{recursive:true});
 for(let n=0;n<50;n++) writeFileSync(join(out,'win-unpacked/resources/app',n+'.txt'),'clean');
 writeFileSync(join(out,'win-unpacked/resources/app/payload.txt'),${JSON.stringify(scanHit ? 'quartzplatypus' : 'clean')});
 writeFileSync(join(out,'win-unpacked/Command Center.exe'),'bundled');
 writeFileSync(join(out,process.env.CC_INSTALLER_ARTIFACT),'candidate');
+writeFileSync(join(out,process.env.CC_INSTALLER_ARTIFACT+'.blockmap'),(await import('node:zlib')).gzipSync(JSON.stringify({version:'2',files:[{name:'file',offset:0,sizes:[9],checksums:['synthetic']}]})));
+writeFileSync(join(out,'win-unpacked/resources/app-update.yml'),JSON.stringify({provider:'github',owner:'articdevil03',repo:'agents-command-center',protocol:'https',private:false,channel:'latest'}));
+const metadataHash=(await import('node:crypto')).createHash('sha512').update('candidate').digest('base64');
+writeFileSync(join(out,'latest.yml'),JSON.stringify({version:'${pkg.version}',files:[{url:process.env.CC_INSTALLER_ARTIFACT,sha512:metadataHash,size:9}],path:process.env.CC_INSTALLER_ARTIFACT,sha512:metadataHash}));
+const bad=${JSON.stringify(metadataFault)};
+if(bad==='missing metadata')unlinkSync(join(out,'latest.yml'));
+if(bad==='missing blockmap')unlinkSync(join(out,process.env.CC_INSTALLER_ARTIFACT+'.blockmap'));
+if(bad==='metadata hash')writeFileSync(join(out,'latest.yml'),JSON.stringify({version:'${pkg.version}',files:[{url:process.env.CC_INSTALLER_ARTIFACT,sha512:'wrong',size:9}],path:process.env.CC_INSTALLER_ARTIFACT,sha512:'wrong'}));
+if(bad==='config scan')writeFileSync(join(out,'win-unpacked/resources/app-update.yml'),JSON.stringify({provider:'github',owner:'articdevil03',repo:'agents-command-center',protocol:'https',private:false,channel:'latest',updaterCacheDirName:'quartzplatypus'}));
 process.exit(${buildExit});`);
   writeFileSync(proof, `import assert from 'node:assert/strict'; import { readFileSync, writeFileSync } from 'node:fs'; import { join } from 'node:path'; import { createHash } from 'node:crypto';
 assert.equal(process.argv[2],'--electron');
@@ -86,7 +96,15 @@ for (const [label, buildExit, proofExit] of [["success", 0, 0], ["builder failur
       assert.equal(readFileSync(join(temp, "installers", artifact + ".sha256"), "utf8"), buildExit || proofExit ? "previous hash" : `${sha256("candidate")}  ${artifact}\n`);
       assert.equal(existsSync(join(temp, "proof-ran")), buildExit === 0, "PATH-less proof invoked on every completed build");
       assert.deepEqual(readdirSync(temp).filter((s) => s.startsWith("installer-stage-") || s.endsWith(".lock")), []);
-      if (!buildExit && !proofExit) assert.ok(run.stdout.includes(sha256("candidate")), "printed artifact hash");
+      if (!buildExit && !proofExit) {
+        assert.ok(run.stdout.includes(sha256("candidate")), "printed artifact hash");
+        assert.equal(typeof JSON.parse(readFileSync(join(temp, "installers", "release-proof.json"), "utf8")).sourceClean, "boolean");
+        const safe = `Command-Center-Setup-${pkg.version}.exe`;
+        assert.equal(readFileSync(join(temp, "installers", safe), "utf8"), "candidate");
+        assert.equal(readFileSync(join(temp, "installers", safe + ".sha256"), "utf8"), `${sha256("candidate")}  ${safe}\n`);
+        assert.ok(existsSync(join(temp, "installers", artifact + ".blockmap")));
+        assert.equal(JSON.parse(readFileSync(join(temp, "installers", "latest.yml"), "utf8")).path, safe);
+      } else assert.equal(readFileSync(join(temp, "installers", "latest.yml"), "utf8"), "previous metadata");
     } finally { removeOwnedTree(temp); }
   });
 }
@@ -194,5 +212,16 @@ for (const fault of ["hash", "name", "sidecar", "cleanup"]) {
       assert.equal(existsSync(join(temp, ".dist-installer.lock")), false);
       assert.equal(readdirSync(join(temp, "installers")).some((name) => name.endsWith(".tmp")), false);
     } finally { removeOwnedTree(temp); }
+  });
+}
+
+for (const metadataFault of ["missing metadata", "missing blockmap", "metadata hash", "config scan"]) {
+  test(`installer ${metadataFault} preserves all previous artifacts before stage cleanup`, () => {
+    const { temp, artifact, run } = simulatedBuild({ metadataFault });
+    assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+    assert.equal(readFileSync(join(temp, "installers", artifact), "utf8"), "previous");
+    assert.equal(readFileSync(join(temp, "installers", artifact + ".sha256"), "utf8"), "previous hash");
+    assert.equal(readFileSync(join(temp, "installers", "latest.yml"), "utf8"), "previous metadata");
+    assert.deepEqual(readdirSync(temp).filter((name) => name.startsWith("installer-stage-")), []);
   });
 }

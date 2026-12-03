@@ -1,3 +1,6 @@
+import { trayMutations, repointTrayCallers, runTrayProof } from "./mutations/tray.mjs";
+import { updateMutations, updateControlMutations } from "./mutations/updates.mjs";
+import { folderOwnWritesMutations, repointOwnWriteCallers, runOwnWriteProof } from "./mutations/folder-own-writes.mjs";
 import { packBMutations, packBRepoint } from "./mutations/pack-b.mjs";
 import { memoryMutations } from "./mutations/memory.mjs";
 import { packA3Mutations, packA3QaMutations, packA3Round2Mutations, packA3FinalFixMutations, packA3Repoint } from "./mutations/pack-a3.mjs";
@@ -157,6 +160,9 @@ export function removeWithRetry(path, attempts = 41, delayMs = 250) {
 }
 
 export const mutations = [
+  ...updateMutations,
+  ...folderOwnWritesMutations,
+  ...trayMutations,
   ...packBMutations,
   ...memoryMutations,
   ...packA2Mutations,
@@ -247,7 +253,7 @@ export const mutations = [
   ...afRound2MiscMutations,
   ...afRound2bMutations,
   ...afRound2cMutations,
-].map((row) => packAFix15Repoint(packAFix14Repoint(packAFix13Repoint(packAFix12Repoint(packAFix10Repoint(packAFix9Repoint(packAFix8Repoint(packAFix6Repoint(packAFix1Repoints[row[0]] ?? row))))))))).map(packA3Repoint).map(packBRepoint).map(afRepoint).map(afRepoint2).map(afRepoint3);
+].map((row) => packAFix15Repoint(packAFix14Repoint(packAFix13Repoint(packAFix12Repoint(packAFix10Repoint(packAFix9Repoint(packAFix8Repoint(packAFix6Repoint(packAFix1Repoints[row[0]] ?? row))))))))).map(packA3Repoint).map(packBRepoint).map(afRepoint).map(afRepoint2).map(afRepoint3).map(repointOwnWriteCallers).map(repointTrayCallers);
 
 // Behaviour a mutation exists for but that no test at HEAD would fail on yet. Each entry is [name, file, from, to, why no test]. The sweep does not
 // run them (it would report "mutation survived"); test/tooling-catalogue.test.ts still requires every target to exist once, so they cannot go stale. Move an
@@ -257,10 +263,11 @@ export const pendingMutations = [
 
 // Rows added to every sweep: a harmless edit that must SURVIVE. If one comes back RED, everything is going red for a wrong reason.
 export const controlMutations = [
+  ...updateControlMutations,
   ["control-must-survive", "scripts/sweep/main.mjs", "// Control row target: the sweep rewrites this comment and it must survive.", "// Control row target: rewritten by the control row, harmless."],
 ];
 
 // The sweep lives in scripts/sweep/. Started with .then (not top-level await) because the sweep's modules import this one, which must have finished loading.
 if (isMain(import.meta.url)) {
-  import("./sweep/main.mjs").then(({ main }) => main(process.argv.slice(2))).then((code) => { process.exitCode = code; }, (err) => { console.error(err); process.exitCode = 1; });
+  (process.argv[2] === "cctray-" ? runTrayProof(process.argv.slice(2)) : process.argv[2] === "ccow-" ? runOwnWriteProof(process.argv.slice(2)) : import("./sweep/main.mjs").then(({ main }) => main(process.argv.slice(2)))).then((code) => { process.exitCode = code; }, (err) => { console.error(err); process.exitCode = 1; });
 }

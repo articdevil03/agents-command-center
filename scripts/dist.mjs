@@ -350,7 +350,7 @@ try {
   const buildEnv = { ...process.env, CC_DIST_BUILD_OUTPUT_DIR: stageDir };
   const build = buildOverride
     ? await runLimited(buildOverride, [], { stdio: "inherit", shell: true, cwd: root, env: buildEnv }, BUILD_TIMEOUT_MS, "the builder")
-    : await runLimited(process.execPath, [join(root, "node_modules", "electron-builder", "cli.js"), `--config.directories.output=${stageDir}`],
+    : await runLimited(process.execPath, [join(root, "node_modules", "electron-builder", "cli.js"), "--publish", "never", `--config.directories.output=${stageDir}`],
       { stdio: "inherit", cwd: root, env: buildEnv }, BUILD_TIMEOUT_MS, "electron-builder");
 
   if (build.status !== 0) {

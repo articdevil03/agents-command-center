@@ -1,3 +1,4 @@
+import { noteOwnEntryWrite } from "../own-writes.ts";
 import { DATA_FOLDERS } from "../data-layout.ts";
 import { lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve, sep, relative, isAbsolute } from "node:path";
@@ -64,7 +65,7 @@ export async function allocateTaskScratch(dataRoot: string, project: string, tab
   for (const directory of [base, tab, root, row.evidence, row.browser, row.temp]) {
     readTaskScratch(dataRoot, tabId, runId);
     assertOwnedPath(boundary, directory, { allowMissingLeaf: true });
-    try { mkdirSync(directory); }
+    try { mkdirSync(directory); noteOwnEntryWrite(directory); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST" || directory !== base && directory !== tab) throw error;
       // Shared parents are accepted only with a durable matching ownership row.

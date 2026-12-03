@@ -273,9 +273,15 @@ test("every local import of every shipped entry script is itself shipped, and th
   const shipped = new Set((tracked.stdout + added.stdout).split("\0").filter(Boolean));
   // Plus every top-level script that guards its own start with isMain(): it is run directly too (mutation-proof, pack29-installer-proof, ...).
   const direct = [...shipped].filter((file) => /^scripts\/[^/]+\.mjs$/.test(file) && readFileSync(join(root, file), "utf8").includes("isMain(import.meta.url)"));
-  const entries = [...new Set([...packageScriptEntries(JSON.parse(readFileSync(join(root, "package.json"), "utf8"))), ...direct])].sort();
+  const updateProof = ["scripts/update-proof/native.mjs", "scripts/update-proof/validate-rows.mjs"];
+  const entries = [...new Set([...packageScriptEntries(JSON.parse(readFileSync(join(root, "package.json"), "utf8"))), ...direct, ...updateProof])].sort();
   assert.ok(entries.length >= 5 && entries.includes("scripts/packaged-smoke.mjs"), `entries found: ${JSON.stringify(entries)}`);
   assert.deepEqual(missingFromShipped(root, entries, shipped), []);
+  for (const leaf of ["files.mjs", "feed.mjs", "bootstrap.mjs", "monitor.mjs"]) {
+    const target = `scripts/update-proof/${leaf}`;
+    assert.ok(shipped.has(target), `update proof module FOUND: ${target}`);
+    assert.ok(missingFromShipped(root, updateProof, new Set([...shipped].filter((file) => file !== target))).some((line) => line.endsWith(`needs ${target}`)), `missing update proof module must go RED: ${target}`);
+  }
   const without = new Set([...shipped].filter((file) => file !== "scripts/is-main.mjs"));
   const red = missingFromShipped(root, entries, without);
   assert.ok(red.length >= 6 && red.every((line) => line.endsWith("needs scripts/is-main.mjs")), `removing is-main.mjs must flag every entry that imports it; got ${JSON.stringify(red)}`);

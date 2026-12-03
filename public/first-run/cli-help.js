@@ -14,7 +14,7 @@ window.CC_FIRST_RUN_HELP = Object.freeze({
     "Press Install here to set up this tool. Use Cancel if you need to stop.",
     "If installation fails, choose Try again. Then press Check again to refresh.",
   ]),
-  stillMissing: "Still says Not found? Close and reopen Command Center once, then press Check again.",
+  stillMissing: "Still says Not found? Desktop: choose Quit from the tray, then open Command Center again. Browser: restart the server. Then press Check again.",
   // Tools with their own install row are separate from models used through OpenCode. The wizard has no model field.
   models: "A tool is the program on this computer. The model is the AI it uses. Install one tool below and sign in. Models that have no tool of their own run through OpenCode: they are listed under Models used through OpenCode.",
   providers: Object.freeze({ label: "OpenCode provider guide", page: "https://opencode.ai/docs/providers/" }),

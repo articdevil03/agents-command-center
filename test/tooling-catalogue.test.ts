@@ -12,6 +12,15 @@ import { pack29OpenCodeInstallMutations, pack29OpenCodeInstallCatchMap } from ".
 import { pack29OpenCodeKeyMutations, pack29OpenCodeKeyCatchMap } from "../scripts/mutations/pack29-opencode-key.mjs";
 import { pack29OpenCodeUiMutations, pack29OpenCodeUiCatchMap } from "../scripts/mutations/pack29-opencode-ui.mjs";
 import { pack29OpenCodeModelsMutations, pack29OpenCodeModelsCatchMap } from "../scripts/mutations/pack29-opencode-models.mjs";
+import { validateRows } from "../scripts/update-proof/validate-rows.mjs";
+
+test("update proof tooling and mutation catching map are registered", { skip: process.env.CC_MUTATION_PROOF === "1" }, () => {
+  const registered = new Set([...mutations, ...controlMutations].map(([name]) => name));
+  for (const row of validateRows(root)) assert.ok(registered.has(row.name), `${row.name}: registered update row FOUND`);
+  for (const file of ["files.mjs", "feed.mjs", "bootstrap.mjs", "monitor.mjs", "native.mjs", "validate-rows.mjs"]) {
+    assert.ok(existsSync(join(root, "scripts/update-proof", file)), `proof tooling FOUND: ${file}`);
+  }
+});
 
 const root = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 

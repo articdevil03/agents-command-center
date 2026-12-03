@@ -1,3 +1,4 @@
+import { noteOwnEntryWrite } from "../own-writes.ts";
 // Reading and removing a copy of a handover only while it still has the bytes the app last wrote.
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { checkedPath } from "./publish.ts";
@@ -28,7 +29,7 @@ export function removeIfUnchanged(path: string, limit: number, expectHash: strin
     if (expectHash === null || sha256(readFileSync(descriptor)) !== expectHash) return "changed";
     const named = lstatSync(path);
     if (named.isSymbolicLink() || !named.isFile() || (named.ino !== 0 && opened.ino !== 0 && (named.ino !== opened.ino || named.dev !== opened.dev))) return "changed";
-    remove(path);
+    remove(path); noteOwnEntryWrite(path);
     return "removed";
   } finally { closeSync(descriptor); }
 }
