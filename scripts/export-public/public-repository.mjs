@@ -26,9 +26,11 @@ export const SOURCE_REPOSITORY_LITERALS = [
 ];
 
 // This is the installed builder's complete config for this package, including its fixed cache name.
-export const PACKAGED_REPOSITORY_CONFIG = `provider: github
-owner: ${owner}
+// The key order is exactly what the real builder wrote into resources/app-update.yml in the real build on 2026-12-03
+// (owner and repo first, then provider); the real build's metadata scan re-checks it on every release build.
+export const PACKAGED_REPOSITORY_CONFIG = `owner: ${owner}
 repo: ${repo}
+provider: github
 protocol: https
 private: false
 channel: latest

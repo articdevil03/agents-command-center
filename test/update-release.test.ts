@@ -177,7 +177,9 @@ test("metadata scanner reads generated app-update config and latest manifest, re
   writeFileSync(join(resources, "app-update.yml"), JSON.stringify(config));
   const patterns = [{ line: 1, regex: /synthetic-private-marker/i }];
   assert.equal(scanUpdateMetadata(resources, f.assetsDir, patterns), 2);
-  const generated = Object.entries({ ...config, updaterCacheDirName: "command-center-updater" }).map(([key, value]) => `${key}: ${value}\n`).join("");
+  // Key order as the real builder wrote the real packaged file on 2026-12-03: owner, repo, provider, protocol, private, channel, cache name.
+  const real = { owner: config.owner, repo: config.repo, provider: config.provider, protocol: config.protocol, private: config.private, channel: config.channel, updaterCacheDirName: "command-center-updater" };
+  const generated = Object.entries(real).map(([key, value]) => `${key}: ${value}\n`).join("");
   const ownerPatterns = [{ line: 7, regex: new RegExp("artic" + "devil", "i") }];
   writeFileSync(join(resources, "app-update.yml"), generated);
   // doesNotThrow turns a scanner refusal into an assertion failure, not a stray error.

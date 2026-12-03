@@ -111,13 +111,17 @@ test("only the exact packaged path and complete builder config allow the owner",
   const require = createRequire(import.meta.url);
   const yaml = require(require.resolve("js-yaml", { paths: [require.resolve("electron-builder/package.json")] }));
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const generated = yaml.dump({ ...pkg.build.publish, updaterCacheDirName: pkg.name + "-updater" });
+  const p = pkg.build.publish;
+  // Key order as the real builder wrote the real packaged file (owner, repo, provider, ...), not the order of package.json.
+  const generated = yaml.dump({ owner: p.owner, repo: p.repo, provider: p.provider, protocol: p.protocol, private: p.private, channel: p.channel, updaterCacheDirName: pkg.name + "-updater" });
+  const providerFirst = yaml.dump({ provider: p.provider, owner: p.owner, repo: p.repo, protocol: p.protocol, private: p.private, channel: p.channel, updaterCacheDirName: pkg.name + "-updater" });
   assert.equal(generated, PACKAGED_REPOSITORY_CONFIG, "packaged literal FOUND in current builder YAML serialization");
   const options = { packaged: true, report: () => {} };
   for (const text of [generated, generated.replaceAll("\n", "\r\n")]) {
     assert.equal(scanFiles([file("resources/app-update.yml", text)], patterns, options).size, 0);
   }
   for (const [path, text] of [
+    ["resources/app-update.yml", providerFirst],
     ["resources/app-update.yml", generated + `extra: ${owner}\n`],
     ["resources/app-update.yml", generated + "extra: harmless\n"],
     ["resources/app-update.yml", generated.replace(repo, "other-repo")],
